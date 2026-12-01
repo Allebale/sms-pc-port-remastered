@@ -1241,7 +1241,7 @@ struct Scaled {
 	TLiveActor* actor;
 	f32 scale;
 };
-const int kMostScaled = 16;
+const int kMostScaled = 128; // (16 was too few: a level with its elves, Santa and reindeer hidden had some shown again)
 Scaled s_scaled[kMostScaled];
 int s_scaledCount; // in use, the slots below it
 } // namespace
