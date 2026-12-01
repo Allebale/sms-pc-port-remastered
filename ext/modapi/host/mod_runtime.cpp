@@ -765,6 +765,7 @@ void dropRegistrations(SmsMod* m)
 	if (s_captor == m)
 		s_captor = nullptr;
 	modg_models_unload(m); // its models gone
+	modg_bodies_unload(m); // and its bodies
 	if (m->hudHidden) {
 		m->hudHidden = 0; // what it hid is shown again (unless another mod hides it)
 		applyHudHidden();
@@ -1202,6 +1203,8 @@ extern "C" int port_levels_special_total(void);
 extern "C" void port_levels_set_after_shine(int next_episode);
 extern "C" int port_levels_after_shine(void);
 
+const SmsBodiesApi s_bodies = {sizeof(SmsBodiesApi), SMS_BODIES_MAGIC, modg_bodies_create, modg_bodies_place,
+                               modg_bodies_hide, modg_bodies_destroy, modg_bodies_standing};
 const SmsLevelsApi s_levels = {sizeof(SmsLevelsApi), SMS_LEVELS_MAGIC, port_levels_count, port_levels_info,
                                port_levels_enter,    port_levels_current, port_levels_special_total,
                                port_levels_set_after_shine, port_levels_after_shine};
@@ -1858,7 +1861,7 @@ const SmsApi g_api = {
 	&s_camera,      &g_drawApi,        &s_input,          &s_config, &s_audio, &s_native,
 	&s_netTable,    &s_world,          SMS_MOD_API_PRERELEASE, &g_files,
 	&s_heldFludd,       &s_water,          &s_actor,          &s_models,
-	&s_parts,       &s_levels,
+	&s_parts,       &s_levels,         &s_bodies,
 };
 
 void log(SmsMod* mod, int level, const char* fmt, ...)
