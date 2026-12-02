@@ -1,0 +1,23 @@
+Reason: a surfing Blooper (SurfGesoRed/Yellow/Green) placed in a custom level crashed its stage: TMapObjManager builds their shared model only in Ricco Harbor's Blooper episodes (and the test map), so TSurfGesoObj::initMapObj made its actor from no model. In a custom level (port_levels_in) the model is built whenever the stage has surfgeso.bmd, as BetterSunshineEngine's surfing bloopers everywhere does. Without a custom level, nothing changes.
+
+--- a/src/MoveBG/MapObjManager.cpp
++++ b/src/MoveBG/MapObjManager.cpp
+@@ -34,6 +34,7 @@
+ #include <M3DUtil/InfectiousStrings.hpp>
+ #ifdef TARGET_PC
+ #include "port_ext.h"
++extern "C" int port_levels_in(void) __attribute__((weak)); // ext/levels: a custom level is being played (when built)
+ #endif
+ 
+ static void dummy(Vec* v) { *v = (Vec) { 0.0f, 0.0f, 0.0f }; }
+@@ -133,7 +134,9 @@
+ 	// (`bl JKRFileLoader::getGlbResource`), 0x801B7518 (`cmplwi r3, 0`) and
+ 	// 0x801B751C (`beq 0x801B75C0`) build the models whenever the scene
+ 	// archive has surfgeso.bmd.
+-	if (sms_mod_word(0x801B751C, &sms_mod_w_)
++	// A custom level (ext/levels) too: a surfing Blooper placed in it has its model
++	// whenever its stage has surfgeso.bmd, whatever the area.
++	if ((sms_mod_word(0x801B751C, &sms_mod_w_) || (port_levels_in && port_levels_in()))
+ 	        ? JKRFileLoader::getGlbResource("/scene/mapObj/surfgeso.bmd") != nullptr
+ 	        :
+ #else
