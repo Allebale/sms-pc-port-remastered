@@ -2,7 +2,7 @@ Reason: DEBUG, temporary (Dec 4): logs each Strollin' Stu's state changes ([stu-
 
 --- a/src/Enemy/hamukuri.cpp
 +++ b/src/Enemy/hamukuri.cpp
-@@ -225,8 +225,47 @@
+@@ -225,8 +225,56 @@
  	unk20 = data;
  }
  
@@ -28,6 +28,15 @@ Reason: DEBUG, temporary (Dec 4): logs each Strollin' Stu's state changes ([stu-
 +		unsigned st = (e->checkLiveFlag(LIVE_FLAG_DEAD) ? 1 : 0) | (e->checkLiveFlag(LIVE_FLAG_HIDDEN) ? 2 : 0)
 +		    | (e->checkLiveFlag(LIVE_FLAG_CLIPPED_OUT) ? 4 : 0) | (e->checkLiveFlag(LIVE_FLAG_AIRBORNE) ? 8 : 0);
 +		const void* nerve = e->getSpine() ? (const void*)e->getSpine()->getCurrentNerve() : nullptr;
++		{
++			// and every 2 s, each Stu Mario is near: its raw flags, its nerve's time, its speed
++			static unsigned s_tick = 0;
++			const float dx = e->mPosition.x - gpMarioPos->x, dz = e->mPosition.z - gpMarioPos->z;
++			if (i == 0) s_tick++;
++			if (s_tick % 120 == 0 && dx * dx + dz * dz < 2500.0f * 2500.0f)
++				port_log("[stu-debug] near Stu %d: flags %08x, nerve time %d, velocity %.1f %.1f %.1f, spc %p\n", i, e->mLiveFlag,
++				    e->getSpine() ? e->getSpine()->getTime() : -1, e->mVelocity.x, e->mVelocity.y, e->mVelocity.z, (void*)e->mSpcInterp);
++		}
 +		if (st == s_last[i] && nerve == s_lastNerve[i])
 +			continue;
 +		const char* name = nerve == &TNerveWalkerGenerate::theNerve() ? "generate"
