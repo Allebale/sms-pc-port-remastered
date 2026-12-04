@@ -56,7 +56,10 @@ struct Level {
 	Str episodeName[8];
 	int episodeShine[8];
 	int music; // the world whose music it plays (level.ini's music: its area), -1 the slot's own
-	Level() : shines(0), blues(0), episodes(0), music(-1)
+	// level.ini's stage_objects: the level uses its stages' own objects, so what the game loads for
+	// them only in their own world (Bianco Hills' material table) is loaded in the level too
+	int stageObjects;
+	Level() : shines(0), blues(0), episodes(0), music(-1), stageObjects(0)
 	{
 		for (int i = 0; i < 8; i++)
 			episodeShine[i] = -1;
@@ -529,6 +532,8 @@ extern "C" int port_levels_open(const char* dir)
 				l.blues = atoi(v.c_str());
 			else if (k == "music")
 				l.music = musicArea(v);
+			else if (k == "stage_objects")
+				l.stageObjects = atoi(v.c_str()) ? 1 : 0;
 			else if (k == "episodes")
 				l.episodes = atoi(v.c_str()) < 0 ? 0 : atoi(v.c_str()) > 8 ? 8 : atoi(v.c_str());
 			else if (k.size() >= 8 && k.compare(0, 7, "episode") == 0 && k[7] >= '0' && k[7] <= '7') {
@@ -586,6 +591,8 @@ extern "C" int port_levels_area(void)
 
 // The level Mario is in (1) or not (0); its name; what of its own he has and how many it has.
 extern "C" int port_levels_in(void) { return s_in ? 1 : 0; }
+// A level whose level.ini asks for its stages' own objects (stage_objects) is being played (1) or not (0).
+extern "C" int port_levels_stage_objects(void) { return s_in && s_level.stageObjects ? 1 : 0; }
 extern "C" const char* port_levels_name(void) { return s_open ? s_upper.c_str() : ""; }
 extern "C" void port_levels_counts(int* shines, int* allShines, int* blues, int* allBlues)
 {

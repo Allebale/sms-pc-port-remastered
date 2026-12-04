@@ -1,17 +1,27 @@
-Reason: a custom level built on a Bianco Hills stage crashed as it loaded: TMapObjManager loads bianco.bmt only when the current map is Bianco Hills (2), and a custom level plays in its own area, so TBigWindmill (and the other Bianco map objects) set a null material table (J3DModelData::setMaterialTable). In a custom level (port_levels_in) bianco.bmt is loaded too; loadMatTable gives nothing in a stage without it. Without a custom level, nothing changes.
+Reason: a custom level built on a Bianco Hills stage crashed as it loaded: TMapObjManager loads bianco.bmt only when the current map is Bianco Hills (2), and a custom level plays in its own area, so TBigWindmill (and the other Bianco map objects) set a null material table (J3DModelData::setMaterialTable). A custom level whose level.ini asks for its stages' own objects (stage_objects, the World editor's choice; port_levels_stage_objects) loads bianco.bmt too; loadMatTable gives nothing in a stage without it. Other levels and stages, nothing changes.
 
 --- a/src/MoveBG/MapObjManager.cpp
 +++ b/src/MoveBG/MapObjManager.cpp
-@@ -116,9 +116,10 @@
+@@ -35,6 +35,7 @@
+ #ifdef TARGET_PC
+ #include "port_ext.h"
+ extern "C" int port_levels_in(void) __attribute__((weak)); // ext/levels: a custom level is being played (when built)
++extern "C" int port_levels_stage_objects(void) __attribute__((weak)); // ext/levels: one using its stages' own objects
+ #endif
+ 
+ static void dummy(Vec* v) { *v = (Vec) { 0.0f, 0.0f, 0.0f }; }
+@@ -116,9 +117,12 @@
  	unk88 = loadMatTable("/scene/mapObj/WaterMelonBlock.bmt");
  #ifdef TARGET_PC
  	// BetterSunshineEngine (generic.cpp): the word at 0x801B7490 (a nop)
 -	// loads bianco.bmt on every map.
-+	// loads bianco.bmt on every map. A custom level (ext/levels) too: built on a Bianco Hills
-+	// stage, it plays in another area, and its windmills and other Bianco objects need the table.
++	// loads bianco.bmt on every map. A custom level that uses its stages' own objects (ext/levels,
++	// level.ini's stage_objects) too: built on a Bianco Hills stage, it plays in another area, and its
++	// windmills and other Bianco objects need the table.
  	unsigned int sms_mod_w_;
 -	if (gpMarDirector->getCurrentMap() == 2 || sms_mod_word(0x801B7490, &sms_mod_w_))
-+	if (gpMarDirector->getCurrentMap() == 2 || sms_mod_word(0x801B7490, &sms_mod_w_) || (port_levels_in && port_levels_in()))
++	if (gpMarDirector->getCurrentMap() == 2 || sms_mod_word(0x801B7490, &sms_mod_w_)
++	    || (port_levels_stage_objects && port_levels_stage_objects()))
  #else
  	if (gpMarDirector->getCurrentMap() == 2)
  #endif
