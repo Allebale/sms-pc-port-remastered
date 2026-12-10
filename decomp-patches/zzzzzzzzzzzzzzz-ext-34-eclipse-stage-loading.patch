@@ -1,0 +1,48 @@
+Reason: Super Mario Eclipse: BetterSunshineEngine runs the game's loop in its own place of TApplication::proc (BetterApplicationProcess), so extensions never heard of a stage loading (port_ext_stage_loading): ext/levels never knew a custom level was played, so its Shines were saved as the save file's and Mario was stopped by its enemy walls. checkAdditionalMovie, which both loops ask first for each stage, tells them when proc did not.
+--- a/src/System/Application.cpp
++++ b/src/System/Application.cpp
+@@ -86,6 +86,12 @@
+ // The stage's opening movie (checkAdditionalMovie) was this pass's: the next
+ // pass loads that stage (port_ext_stage_loading's afterMovie).
+ static bool portStageMovie;
++// proc is asking checkAdditionalMovie (it told the extensions of the stage itself). BetterSunshineEngine
++// (Super Mario Eclipse) runs the game's loop in its own place of proc (BetterApplicationProcess,
++// BetterAppContextDirectStage) and asks checkAdditionalMovie first for each stage: the extensions
++// hear of the stage there instead (ext/levels: a custom level is played, its Shines its own and
++// its enemy walls Mario's way through).
++static bool portProcAsking;
+ #endif
+ #ifdef TARGET_PC
+ #include <sms_modhook.h>
+@@ -585,6 +591,12 @@
+ // (inert), and a flag/movie helper per block (77.7%).
+ bool TApplication::checkAdditionalMovie()
+ {
++#ifdef TARGET_PC
++	const bool sms_ext_tell = !portProcAsking;
++	portProcAsking          = false;
++	if (sms_ext_tell)
++		port_ext_stage_loading(portStageMovie);
++#endif
+ 	bool result = false;
+ 
+ 	const TGameSequence& currArea = gpApplication.mCurrArea;
+@@ -639,6 +651,10 @@
+ 		}
+ 	}
+ 
++#ifdef TARGET_PC
++	if (sms_ext_tell)
++		portStageMovie = result;
++#endif
+ 	return result;
+ }
+ 
+@@ -1189,6 +1205,7 @@
+ 			// (port_ext.h's chooseStageLoad); not again after that movie
+ 			port_ext_stage_loading(portStageMovie);
+ 			portStageMovie = false;
++			portProcAsking = true;
+ #endif
+ 			if (checkAdditionalMovie()) {
+ #ifdef TARGET_PC
