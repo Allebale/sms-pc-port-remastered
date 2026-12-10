@@ -317,6 +317,8 @@ void flagsSaving(int begin)
 	if (!s_in)
 		return;
 	TFlagManager* fm = TFlagManager::getInstance();
+	if (begin)
+		port_log("[levels] saving in %s: the file's Shines saved, not the level's\n", s_level.name.c_str());
 	s_guard = true;
 	if (begin) {
 		for (unsigned f = kFirst; f < kLast; f++) {
@@ -336,7 +338,10 @@ void flagsSaving(int begin)
 // A Shine, blue coin or coin record got in the level: the level's, kept at once.
 int flagChange(unsigned flag, int old, int* value)
 {
-	(void)old;
+	// (a Shine's flags while a level is open logged, the Shine count too, Super Mario Eclipse's
+	// extended Shines (BetterSunshineEngine: 0x60040 on) as well, to see where each one goes)
+	if (s_open && !s_guard && ((flag >= kShines && flag < kShines + kShineCount) || flag == kShineTotal || (flag >= 0x60040 && flag < 0x60400)))
+		port_log("[levels] Shine flag %#x: %d to %d (%s)\n", flag, old, *value, s_in ? "the level's" : "not in the level: the file's");
 	if (!s_in || s_guard)
 		return 0;
 	if (flag == kShineTotal || flag == kBlueTotal)
@@ -363,6 +368,9 @@ void stageLoading(int area, int episode)
 	(void)area;
 	s_shineHere = false;
 	TGameSequence& cur = gpApplication.mCurrArea;
+	if (s_open)
+		port_log("[levels] stage loading: area %d episode %d (levels' area %d, %s)\n", (int)cur.unk0, (int)cur.unk1, s_area,
+		         cur.unk0 == s_area ? "the level" : "not the level");
 	if (s_open && s_area >= 0 && cur.unk0 == s_area) {
 		if (episode >= 0 && episode < s_level.episodes)
 			s_lastEpisode = episode;

@@ -1,0 +1,151 @@
+Reason: Super Mario Eclipse: in a custom level (ext/levels, an area of an extension's own) its episode select, title card and pause menu keep BetterSunshineEngine's functions for them out, as they read the area's world, which such an area has none of (constructExPaneForSelectScreen stopped the game: "no pane ID")
+--- a/src/GC2D/SelectMenu.cpp
++++ b/src/GC2D/SelectMenu.cpp
+@@ -35,6 +35,13 @@
+ #include <sms_modhook.h>
+ #ifdef TARGET_PC
+ #include "port_ext.h"
++// An area of an extension's own (port_ext.h's areaEpisodes: ext/levels' custom levels) is on the
++// select screen: BetterSunshineEngine's select-screen functions (bse/src/area.cpp: the banner panes,
++// the Shine flags, the episode clamp and names) are kept out of it, as they read the area's world
++// (its ShineAreaInfo), which such an area has none of (constructExPaneForSelectScreen stops the game
++// there: "no pane ID"). The select draws such an area itself.
++static bool sms_ext_select_own;
++static inline void* SelectMenuWorldSite(void* site) { return sms_ext_select_own ? nullptr : site; }
+ #endif
+ 
+ // BetterSunshineEngine's shine select (bse/src/area.cpp). Its
+@@ -401,6 +408,7 @@
+ 	// an area of an extension's own (port_ext.h: ext/levels' custom levels): its episodes, its name
+ 	// in place of a world's banner, and no world's tables
+ 	const int sms_ext_episodes = port_ext_area_episodes(mStage);
++	sms_ext_select_own         = sms_ext_episodes > 0;
+ #else
+ 	const int sms_ext_episodes = 0;
+ #endif
+@@ -523,7 +531,7 @@
+ 		// BetterSunshineEngine (getShineFlagForSelectScreen1 at retail
+ 		// 0x80174B48, reads r31 = this); the words at 0x80174B40 and
+ 		// 0x80174B44 (nops) drop the loads of its old argument.
+-		void* sms_mod_f_ = SMS_MOD_SITE(0x80174B48);
++		void* sms_mod_f_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80174B48));
+ 		if (sms_mod_f_ ? (SMS_MOD_GPR(31, this), ((bool (*)())sms_mod_f_)())
+ 		               : TFlagManager::getInstance()->getShineFlag(stages[mStage][0]))
+ #else
+@@ -542,7 +550,7 @@
+ 		// BetterSunshineEngine (getShineFlagForSelectScreen2 at retail
+ 		// 0x80174B94, reads r31 = this, r26 = i); the words at 0x80174B8C
+ 		// and 0x80174B90 (nops) drop the loads of its old argument.
+-		void* sms_mod_f2_ = SMS_MOD_SITE(0x80174B94);
++		void* sms_mod_f2_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80174B94));
+ #endif
+ 		for (s32 i = 1; i < 3 && sms_ext_episodes == 0; i++) {
+ #ifdef TARGET_PC
+@@ -594,7 +602,7 @@
+ 		// constructBoundPaneForSelectScreenB at 0x80174DD0, in place of the
+ 		// three constructors): r3 = the new memory, r4 = mMenuScreen; they
+ 		// read r31 = this and pick the pane ids themselves.
+-		void* sms_mod_c_ = SMS_MOD_SITE(0x80174D40);
++		void* sms_mod_c_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80174D40));
+ 		if (sms_mod_c_) {
+ 			void* sms_mod_p_ = ::operator new(sizeof(TExPane));
+ 			if (sms_mod_p_) {
+@@ -607,7 +615,7 @@
+ 		mStageBannerPane = new TExPane(mMenuScreen, tags[sms_ext_episodes > 0 ? 2 : mStage] * 0x100 + '0');
+ 		mStageBannerPane->getPane()->show();
+ #ifdef TARGET_PC
+-		sms_mod_c_ = SMS_MOD_SITE(0x80174D88);
++		sms_mod_c_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80174D88));
+ 		if (sms_mod_c_) {
+ 			void* sms_mod_p_ = ::operator new(sizeof(TBoundPane));
+ 			if (sms_mod_p_) {
+@@ -621,7 +629,7 @@
+ 		    = new TBoundPane(mMenuScreen, tags[sms_ext_episodes > 0 ? 2 : mStage] * 0x100 + 'a');
+ 		mStageBannerText->getPane()->show();
+ #ifdef TARGET_PC
+-		sms_mod_c_ = SMS_MOD_SITE(0x80174DD0);
++		sms_mod_c_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80174DD0));
+ 		if (sms_mod_c_) {
+ 			void* sms_mod_p_ = ::operator new(sizeof(TBoundPane));
+ 			if (sms_mod_p_) {
+@@ -725,7 +733,10 @@
+ 		// words at 0x80174E90 to 0x80174E9C (nops) dropping this clamp. Later
+ 		// BetterSunshineEngines rewrite its `cmplwi` (0x80174E90) and `li`
+ 		// (0x80174E98) words instead.
+-		if (void* sms_mod_t_ = SMS_MOD_SITE(0x80174E8C)) {
++		if (sms_ext_episodes > 0) {
++			if (mNumUnlockedShines > 8)
++				mNumUnlockedShines = 8; // (the episodes counted above: no world's clamp)
++		} else if (void* sms_mod_t_ = SMS_MOD_SITE(0x80174E8C)) {
+ 			SMS_MOD_GPR(31, this);
+ 			((void (*)())sms_mod_t_)();
+ 		} else if (mNumUnlockedShines > (u16)SMS_MOD_WORD(0x80174E90, 0x28000008)) {
+@@ -943,7 +954,7 @@
+ 
+ 		strncpy(mScenarioText1->getStringPtr(),
+ 		        ({ typedef __typeof__(SelectMenuName(this, mScenarioBmg2,
+-		                          (u16)SMS_getNormalStage(shineID))) sms_mod_r_; void* sms_mod_t_ = SMS_MOD_SITE(0x8017539C); sms_mod_t_ ? (SMS_MOD_GPR(31, ((char*)(this) + 0x0)), ((__typeof__(static_cast<sms_mod_r_ (*)(void*, u32)>(&SMSGetMessageData)))sms_mod_t_)(mScenarioBmg2,
++		                          (u16)SMS_getNormalStage(shineID))) sms_mod_r_; void* sms_mod_t_ = SelectMenuWorldSite(SMS_MOD_SITE(0x8017539C)); sms_mod_t_ ? (SMS_MOD_GPR(31, ((char*)(this) + 0x0)), ((__typeof__(static_cast<sms_mod_r_ (*)(void*, u32)>(&SMSGetMessageData)))sms_mod_t_)(mScenarioBmg2,
+ 		                          (u16)SMS_getNormalStage(shineID))) : SelectMenuName(this, mScenarioBmg2,
+ 		                          (u16)SMS_getNormalStage(shineID)); }),
+ 		        127);
+@@ -1239,7 +1250,7 @@
+ 				}
+ 				// BetterSunshineEngine (getScenarioNameForSelectScreen at retail
+ 				// 0x8017398C, in place of SMSGetMessageData).
+-				void* sms_mod_n_ = SMS_MOD_SITE(0x8017398C);
++				void* sms_mod_n_ = SelectMenuWorldSite(SMS_MOD_SITE(0x8017398C));
+ #endif
+ 
+ 				strncpy(mScenarioText1->getStringPtr(),
+@@ -1273,7 +1284,7 @@
+ 
+ #ifdef TARGET_PC
+ 				// getScenarioNameForSelectScreen at retail 0x80173A24.
+-				sms_mod_n_ = SMS_MOD_SITE(0x80173A24);
++				sms_mod_n_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80173A24));
+ #endif
+ 				strncpy(mScenarioText2->getStringPtr(),
+ #ifdef TARGET_PC
+@@ -1367,7 +1378,7 @@
+ #ifdef TARGET_PC
+ 				// BetterSunshineEngine (getScenarioNameForSelectScreen at retail
+ 				// 0x80173D18, in place of SMSGetMessageData).
+-				void* sms_mod_n_ = SMS_MOD_SITE(0x80173D18);
++				void* sms_mod_n_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80173D18));
+ 				const char* scenarioName;
+ 				if (sms_mod_n_) {
+ 					scenarioName = SelectMenuScenarioName(this, sms_mod_n_);
+@@ -1404,7 +1415,7 @@
+ 
+ #ifdef TARGET_PC
+ 				// getScenarioNameForSelectScreen at retail 0x80173DB0.
+-				sms_mod_n_ = SMS_MOD_SITE(0x80173DB0);
++				sms_mod_n_ = SelectMenuWorldSite(SMS_MOD_SITE(0x80173DB0));
+ #endif
+ 				strncpy(mScenarioText2->getStringPtr(),
+ #ifdef TARGET_PC
+--- a/src/GC2D/ConsoleStr.cpp
++++ b/src/GC2D/ConsoleStr.cpp
+@@ -211,7 +211,8 @@
+ 		// (r3 = the bmg; it looks the name up itself).
+ 		unsigned int sms_mod_w_;
+ 		void* sms_mod_t_ = SMS_MOD_SITE(0x801727A0);
+-		if (sms_mod_t_ && sms_mod_word(0x80172734, &sms_mod_w_))
++		// (not in an area of an extension's own: it has no world for it, Super Mario Eclipse)
++		if (sms_mod_t_ && sms_mod_word(0x80172734, &sms_mod_w_) && !sms_ext_name)
+ 			puVar15 = ((const char* (*)(void*))sms_mod_t_)(pvVar10);
+ 		else
+ #endif
+--- a/src/GC2D/PauseMenu2.cpp
++++ b/src/GC2D/PauseMenu2.cpp
+@@ -566,7 +566,8 @@
+ 		// moves; that call is loadScenarioNameFromBMGAfterStubStub at retail
+ 		// 0x80156E04 (r3 = the bmg; it reads r29 = this).
+ 		void* sms_mod_n_ = SMS_MOD_SITE(0x80156E04);
+-		if (sms_mod_n_ && sms_mod_word(0x80156D5C, &sms_mod_w_)) {
++		// (not in an area of an extension's own: it has no world for it, Super Mario Eclipse)
++		if (sms_mod_n_ && sms_mod_word(0x80156D5C, &sms_mod_w_) && !sms_ext_name) {
+ 			SMS_MOD_GPR(29, this);
+ 			scenarioName = ((const char* (*)(void*))sms_mod_n_)(scenarioBmg);
+ 		} else if (const char* sms_ext_episode = sms_ext_name ? port_ext_area_episode_name(SMSGetMarDirector()->mMap, (int)flag) : nullptr) {
