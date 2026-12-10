@@ -38,6 +38,7 @@ typedef PortHostString Str;
 typedef std::set<int, std::less<int>, PortHostAlloc<int> > IntSet;
 
 extern "C" int port_dvd_lay_file(const char* path, const char* host);
+extern "C" int sms_ach_store_eclipse(void); // (ext/achievements) this build is Super Mario Eclipse
 extern "C" int port_dvd_exists(const char* path);
 extern "C" const char* port_card_dir(void);
 extern "C" void port_log(const char* fmt, ...);
@@ -210,12 +211,19 @@ Str levelsDir()
 	return dir;
 }
 
+// A level's save is the save file's ("<id>-a.txt"), and in Super Mario Eclipse its own beside it
+// ("<id>-a.eclipse.txt"): Eclipse's save files are other games than Sunshine's on the same card.
+const char* saveTail()
+{
+	static char tail[24];
+	snprintf(tail, sizeof tail, "-%c%s.txt", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x',
+	         sms_ach_store_eclipse() ? ".eclipse" : "");
+	return tail;
+}
+
 Str savePath()
 {
-	const Str dir = levelsDir();
-	char file[8];
-	snprintf(file, sizeof file, "%c", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x');
-	return dir + "/" + s_level.id + "-" + file + ".txt";
+	return levelsDir() + "/" + s_level.id + saveTail();
 }
 
 void loadSave()
@@ -637,8 +645,8 @@ extern "C" int port_levels_special_total(void)
 		return s_special;
 	s_special = 0;
 	const Str dir = levelsDir();
-	char tail[8];
-	snprintf(tail, sizeof tail, "-%c.txt", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x');
+	const Str tailStr = saveTail();
+	const char* tail  = tailStr.c_str();
 	if (DIR* d = opendir(dir.c_str())) {
 		while (dirent* e = readdir(d)) {
 			const Str n = e->d_name;
@@ -739,13 +747,11 @@ void copyText(char* to, size_t n, const Str& from)
 void savedCounts(const Str& id, int* shines, int* blues)
 {
 	*shines = *blues = 0;
-	char file[8];
-	snprintf(file, sizeof file, "%c", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x');
 	Str clean = id;
 	for (size_t i = 0; i < clean.size(); i++)
 		if (!isalnum((unsigned char)clean[i]) && clean[i] != '-' && clean[i] != '_')
 			clean[i] = '-';
-	FILE* f = fopen((levelsDir() + "/" + clean + "-" + file + ".txt").c_str(), "r");
+	FILE* f = fopen((levelsDir() + "/" + clean + saveTail()).c_str(), "r");
 	if (!f)
 		return;
 	char word[16];
