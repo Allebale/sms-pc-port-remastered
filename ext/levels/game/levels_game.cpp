@@ -13,6 +13,8 @@
 #include <System/Application.hpp>
 #include <System/FlagManager.hpp>
 #include <System/MarDirector.hpp>
+#include <MoveBG/Item.hpp>
+#include <Player/MarioAccess.hpp>
 #include <System/ScenarioArchiveName.hpp>
 #include <JSystem/JKernel/JKRHeap.hpp>
 #include <dolphin/os.h>
@@ -499,12 +501,37 @@ const char* stageName(int area)
 	return s_upper.c_str();
 }
 
+// The 8 red coins' Shine: a Shine the World editor set to come out after the stage's 8 red coins (named
+// シャイン（赤コイン用）, kind "demo": not out until then) comes out over Mario as the eighth is taken (the game's own
+// stages do it in their scripts, which a level has none of). The count is a stage flag, so a new stage starts again.
+static const char kRedCoinShine[] = "\x83\x56\x83\x83\x83\x43\x83\x93\x81\x69\x90\xd4\x83\x52\x83\x43\x83\x93\x97\x70\x81\x6a";
+bool s_redShineOut = false;
+void redCoinShine()
+{
+	if (!s_open || s_area < 0 || gpApplication.mCurrArea.unk0 != s_area || !SMSGetMarDirector() || !gpMarioPos
+	    || !JDrama::TNameRefGen::instance || !JDrama::TNameRefGen::instance->getRootNameRef())
+		return;
+	if (TFlagManager::getInstance()->getFlag(0x60000) < 8) {
+		s_redShineOut = false;
+		return;
+	}
+	if (s_redShineOut)
+		return;
+	s_redShineOut = true;
+	TShine* shine = JDrama::TNameRefGen::search<TShine>(kRedCoinShine);
+	if (!shine)
+		return;
+	shine->mPosition.set(gpMarioPos->x, gpMarioPos->y + 250.0f, gpMarioPos->z);
+	shine->appearSimple(60);
+}
+
 void frame()
 {
 	// a stage of the open level without FLUDD (no_fludd): taken each frame there (his next stage gives it back)
 	if (s_open && s_level.noFludd && s_area >= 0 && gpApplication.mCurrArea.unk0 == s_area && gpApplication.mCurrArea.unk1 < 32
 	    && (s_level.noFludd >> gpApplication.mCurrArea.unk1 & 1))
 		modg_player_set_fludd(0);
+	redCoinShine();
 	if (s_tried || !gpApplication.unk30)
 		return;
 	s_tried = true;
