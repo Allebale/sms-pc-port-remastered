@@ -6,9 +6,9 @@ A level made in SMS Launcher's World editor plays in a stage slot the disc leave
 
 | File | What it is |
 | --- | --- |
-| `level.ini` | `id`, `name`, `author`, `description`, `shines` and `blue_coins` (how many it has) as `key = value` lines; for a level with episodes, `episodes` (2 to 8: its first stages), and `episode0`, `episode1`... (each one's name) with `episode0_shine`... (the Shine that is its own, -1 none); `music`, the world whose music it plays (below) |
+| `level.ini` | `id`, `name`, `author`, `description`, `shines` and `blue_coins` (how many it has) as `key = value` lines; for a level with episodes, `episodes` (2 to 8: its first stages), and `episode0`, `episode1`... (each one's name) with `episode0_shine`... (the Shine that is its own, -1 none); `music`, the world whose music it plays (below); `no_fludd`, the stages (0 its first, comma separated) where Mario has no FLUDD |
 | `stage0.szs` | the level: the slot's episode 0 |
-| `stage1.szs` ... | the levels its stage exits lead to: episodes 1, 2... |
+| `stage1.szs` ... | the levels its stage exits lead to: episodes 1, 2...; up to `stage19.szs` (the slot's table is grown to 20 episodes: scale10.szs... laid over like the rest) |
 
 `SMS_LEVEL=<folder>` opens a level as the game starts (the World editor's Play, with `SMS_WARP=<area>,0`). `port_levels_open(folder)` opens one later, `port_levels_close()` closes it, and `port_levels_area()` says the slot's area. An open level's stages are laid over the slot's scene files (`port_dvd_lay_file`, platform/dvd).
 
