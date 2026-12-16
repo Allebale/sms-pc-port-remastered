@@ -423,6 +423,11 @@ void stageLoading(int area, int episode)
 		if (episode >= 0 && episode < s_level.episodes)
 			s_lastEpisode = episode;
 		enter();
+		// the episode chosen, as the episode select sets it (the title card and the pause menu name it from this):
+		// the next episode after a Shine kept the first's name
+		if (s_level.episodes > 1 && cur.unk1 < s_level.episodes)
+			if (TFlagManager* fm = TFlagManager::getInstance())
+				fm->setFlag(0x40003, cur.unk1);
 	} else
 		leave();
 }
@@ -658,6 +663,11 @@ extern "C" int port_levels_open(const char* dir)
 		port_log("[levels] %s: no stage0.szs (or any stage) in it\n", l.dir.c_str());
 		return 0;
 	}
+	// another level opened while Mario is in one (Map Teleport's Custom levels page, from the level itself): the one
+	// he was in left first, its Shines and the file's put back, so the next one's are read from its own save (it
+	// kept the last one's, so every Shine of it showed as not got, and one got there went to the wrong level's)
+	if (s_in)
+		leave();
 	s_level = l;
 	s_open  = true;
 	s_upper.clear();
