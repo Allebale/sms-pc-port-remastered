@@ -3,7 +3,7 @@
 // are not on the disc), so no stage of the game is replaced. Its Shines, blue coins and coin record
 // are its own, kept per save file in a file next to the memory card's, never in the save file.
 //
-// A level's folder: level.ini (id, name, author, description) and stage0.szs ... stage9.szs, each
+// A level's folder: level.ini (id, name, author, description) and stage0.szs ... stage19.szs, each
 // an episode of the slot's area (a level and the levels its stage exits lead to). SMS_LEVEL names
 // the folder to open as the game starts (the World editor's Play), port_levels_open one later.
 #include "port_ext.h"
@@ -14,6 +14,7 @@
 #include <System/FlagManager.hpp>
 #include <System/MarDirector.hpp>
 #include <System/ScenarioArchiveName.hpp>
+#include <JSystem/JKernel/JKRHeap.hpp>
 #include <dolphin/os.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -44,6 +45,7 @@ extern "C" void port_log(const char* fmt, ...);
 extern "C" int port_levels_open(const char* dir);
 extern "C" void port_levels_close(void);
 extern "C" int port_levels_area(void);
+extern "C" int modg_player_set_fludd(int has);
 
 namespace {
 
@@ -59,7 +61,9 @@ struct Level {
 	// level.ini's stage_objects: the level uses its stages' own objects, so what the game loads for
 	// them only in their own world (Bianco Hills' material table) is loaded in the level too
 	int stageObjects;
-	Level() : shines(0), blues(0), episodes(0), music(-1), stageObjects(0)
+	// level.ini's no_fludd: the stages (0 its first) where Mario has no FLUDD, as in the secret levels
+	unsigned noFludd;
+	Level() : shines(0), blues(0), episodes(0), music(-1), stageObjects(0), noFludd(0)
 	{
 		for (int i = 0; i < 8; i++)
 			episodeShine[i] = -1;
@@ -85,6 +89,7 @@ int musicArea(const Str& name)
 bool s_open, s_tried;
 int s_area = -2;                  // the slot's area (-1: none found), worked out once
 std::vector<Str, PortHostAlloc<Str> > s_scenes; // its episodes' scene files, "/data/scene/scale0.szs"
+const int kSlotStages = 20; // how many stages a level can have (the launcher reads this)
 
 // A custom level's area counts as Delfino Plaza's world (SMS_getShineStage), so its Shines take the
 // game's Shine flags and its blue coins the plaza's: those flags are the level's own while Mario is
@@ -164,6 +169,33 @@ void findArea()
 		}
 	}
 	s_area = fallback;
+	// room for kSlotStages stages (a level's episodes and its sublevels' versions), not only the slot's own 10: more
+	// episodes in its table, each a scene file the disc doesn't have either (scale10.szs...), laid over like the rest
+	if (s_area >= 0 && (int)s_scenes.size() < kSlotStages) {
+		TNameRefAryT<TScenarioArchiveName>* episodes = stages.getChildren()[s_area];
+		const Str last = s_scenes.back();
+		size_t digits = last.rfind('.');
+		size_t start = digits;
+		while (start > 0 && isdigit((unsigned char)last[start - 1]))
+			start--;
+		const Str dir = last.substr(0, last.rfind('/') + 1), stem = last.substr(last.rfind('/') + 1, start - last.rfind('/') - 1);
+		// (the table lives as long as the game: grown from the system heap, not a stage's)
+		JKRHeap* was = JKRHeap::getSystemHeap()->becomeCurrentHeap();
+		episodes->reserve(kSlotStages);
+		for (int e = (int)s_scenes.size(); e < kSlotStages; e++) {
+			char name[64];
+			snprintf(name, sizeof name, "%s%d.szs", stem.c_str(), e);
+			if (port_dvd_exists((dir + name).c_str()))
+				break; // (a disc that has it after all: no more)
+			TScenarioArchiveName more = episodes->getChildren()[episodes->size() - 1];
+			char* kept = (char*)malloc(strlen(name) + 1); // (for as long as the game runs)
+			strcpy(kept, name);
+			more.mArcName = kept;
+			episodes->push_back(more);
+			s_scenes.push_back(dir + name);
+		}
+		was->becomeCurrentHeap();
+	}
 	if (s_area >= 0)
 		port_log("[levels] custom levels play in area %d (%d episodes)\n", s_area, (int)s_scenes.size());
 	else
@@ -463,6 +495,10 @@ const char* stageName(int area)
 
 void frame()
 {
+	// a stage of the open level without FLUDD (no_fludd): taken each frame there (his next stage gives it back)
+	if (s_open && s_level.noFludd && s_area >= 0 && gpApplication.mCurrArea.unk0 == s_area && gpApplication.mCurrArea.unk1 < 32
+	    && (s_level.noFludd >> gpApplication.mCurrArea.unk1 & 1))
+		modg_player_set_fludd(0);
 	if (s_tried || !gpApplication.unk30)
 		return;
 	s_tried = true;
@@ -532,7 +568,17 @@ extern "C" int port_levels_open(const char* dir)
 				l.blues = atoi(v.c_str());
 			else if (k == "music")
 				l.music = musicArea(v);
-			else if (k == "stage_objects")
+			else if (k == "no_fludd") {
+				for (const char* c = v.c_str(); *c;) {
+					const int n = atoi(c);
+					if (n >= 0 && n < 32)
+						l.noFludd |= 1u << n;
+					while (*c && *c != ',')
+						c++;
+					if (*c == ',')
+						c++;
+				}
+			} else if (k == "stage_objects")
 				l.stageObjects = atoi(v.c_str()) ? 1 : 0;
 			else if (k == "episodes")
 				l.episodes = atoi(v.c_str()) < 0 ? 0 : atoi(v.c_str()) > 8 ? 8 : atoi(v.c_str());
