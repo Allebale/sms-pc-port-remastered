@@ -188,8 +188,14 @@ void findArea()
 			if (port_dvd_exists((dir + name).c_str()))
 				break; // (a disc that has it after all: no more)
 			TScenarioArchiveName more = episodes->getChildren()[episodes->size() - 1];
-			char* kept = (char*)malloc(strlen(name) + 1); // (for as long as the game runs)
-			strcpy(kept, name);
+			// its name as the slot's own are written (scale9.arc: the game makes the .szs it loads from that),
+			// not "scale10.szs", which the game loaded wrongly (stage 11 of a level crashed as its objects loaded)
+			const char* lastArc = more.mArcName ? more.mArcName : "";
+			const char* ext = strrchr(lastArc, '.');
+			char arc[64];
+			snprintf(arc, sizeof arc, "%s%d%s", stem.c_str(), e, ext ? ext : ".szs");
+			char* kept = (char*)malloc(strlen(arc) + 1); // (for as long as the game runs)
+			strcpy(kept, arc);
 			more.mArcName = kept;
 			episodes->push_back(more);
 			s_scenes.push_back(dir + name);
