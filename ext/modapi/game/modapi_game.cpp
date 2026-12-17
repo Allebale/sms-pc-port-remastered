@@ -1773,6 +1773,21 @@ extern "C" int modg_player_set_velocity(const SmsVec3* vel)
 	return 1;
 }
 
+// player->set_slide_velocity: the game's own slide (doSliding/slideProcess move him by mSlideVelX/Z and stop the slide on
+// flat ground once it has died away; mVel and mForwardVel follow it there)
+extern "C" int modg_player_set_slide_velocity(const SmsVec3* vel)
+{
+	TMario* m = mario();
+	if (!m || !vel)
+		return 0;
+	m->mSlideVelX = vel->x;
+	m->mSlideVelZ = vel->z;
+	m->mVel.x     = vel->x;
+	m->mVel.z     = vel->z;
+	m->mForwardVel = sqrtf(vel->x * vel->x + vel->z * vel->z);
+	return 1;
+}
+
 extern "C" int modg_player_set_forward_speed(float speed)
 {
 	TMario* m = mario();
