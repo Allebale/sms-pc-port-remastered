@@ -291,6 +291,7 @@ SmsMod* s_current = nullptr;
 SmsMod* s_captor  = nullptr;
 int s_nextOrder   = 0;
 std::vector<std::pair<SmsMod*, bool>> s_pendingOff; // menu requests, applied at the next frame
+std::vector<std::pair<SmsMod*, bool>> s_pendingTemp; // core->set_mod_on: on (true) or off for this session, at the next frame
 std::chrono::steady_clock::time_point s_start = std::chrono::steady_clock::now();
 double s_lastSave = 0;
 
@@ -930,6 +931,16 @@ int apiIsLoaded(const char* id)
 	SmsMod* m = id ? byId(id) : nullptr;
 	return m && m->state == SmsMod::LOADED;
 }
+// core->set_mod_on: another mod loaded or unloaded at the next frame, for this session only (the Mods menu's switch
+// and its saved off list are left as they are)
+int apiSetModOn(SmsMod* mod, const char* id, int on)
+{
+	SmsMod* m = id ? byId(id) : nullptr;
+	if (!m || m == mod)
+		return 0;
+	s_pendingTemp.push_back(std::make_pair(m, on != 0));
+	return 1;
+}
 const char* apiGameBuild(void) { return SMS_GAME_BUILD; }
 int apiPointerSize(void) { return (int)sizeof(void*); }
 double apiTime(void) { return now(); }
@@ -960,7 +971,7 @@ int apiHostRuntime(SmsMod* host, const char* runtime, SmsScriptStartFn start, Sm
 const SmsCoreApi s_core = {
 	sizeof(SmsCoreApi), apiLog,     apiSubscribe, apiUnsubscribe, apiEventId,    apiEmit,         apiProvide,
 	apiRequire,         apiModId,   apiModDir,    apiDataDir,     apiIsLoaded,   apiGameBuild,    apiPointerSize,
-	apiTime,            apiModInfo, apiHostRuntime,
+	apiTime,            apiModInfo, apiHostRuntime, apiSetModOn,
 };
 
 // ------------------------------------------------------------------ the API: game, player, camera, audio, native
@@ -2152,6 +2163,23 @@ extern "C" void modh_frame(uint32_t frame, int mode)
 		saveOffList();
 	}
 	s_pendingOff.clear();
+	for (auto& p : s_pendingTemp) { // (a mod's own asking: nothing saved)
+		SmsMod* m = p.first;
+		if (!p.second && m->state == SmsMod::LOADED) {
+			unloadMod(m);
+			m->state = SmsMod::OFF;
+			m->error = "switched off by a mod for now";
+			log(m, SMS_LOG_INFO, "switched off for now");
+		} else if (p.second && m->state != SmsMod::LOADED) {
+			m->state = SmsMod::FOUND;
+			if (!loadMod(m)) {
+				m->state = SmsMod::FAILED;
+				log(m, SMS_LOG_ERROR, "not loaded: %s", m->error.c_str());
+			} else
+				log(m, SMS_LOG_INFO, "switched on for now");
+		}
+	}
+	s_pendingTemp.clear();
 	if (s_hot && frame % 30 == 0)
 		hotReload();
 
