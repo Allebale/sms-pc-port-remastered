@@ -174,6 +174,7 @@ int modg_out_of_walls(const SmsVec3* at, float radius, SmsVec3* out, SmsVec3* no
 int modg_player_burn(void);
 int modg_player_hurt(int points);
 int modg_player_set_ground_tilt(int on); // drawn laid along the ground (each player's)
+int modg_player_set_slide_velocity(const SmsVec3* vel); // the game's own slide motion (mSlideVel)
 int modg_fludd_says(const char* text, float seconds); // FLUDD's balloon on the HUD with a mod's text
 int modg_wall_at(const SmsVec3* at, float radius, SmsVec3* normal);
 int modg_set_view_distance(float scale);
