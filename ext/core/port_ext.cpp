@@ -151,6 +151,12 @@ extern "C" int port_ext_player_aim(void* mario, short* yaw, short* tilt)
 	return 0;
 }
 
+extern "C" int port_ext_player_ground_tilt(void* mario)
+{
+	EACH(playerGroundTilt) if (s_ext[i]->playerGroundTilt(mario)) return 1;
+	return 0;
+}
+
 extern "C" void port_ext_pad_read(void* status)
 {
 	EACH(padRead) s_ext[i]->padRead(status);
