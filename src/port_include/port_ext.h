@@ -278,6 +278,8 @@ typedef struct PortExtension {
 	// gun angle: negative up), whatever his stance. A first-person camera's
 	// aim, so he can spray where it looks while walking sideways.
 	int (*playerAim)(void* mario, short* yaw, short* tilt);
+	// Mario drawn laid along the ground under him (as in the game's slides): 1 for this Mario
+	int (*playerGroundTilt)(void* mario);
 	// Parts of a TMario to leave out while the rest of him is drawn
 	// (PORT_PLAYER_PART_*, ORed; 0 none): a first-person camera, where the
 	// player sees his body looking down.
@@ -418,6 +420,7 @@ void port_ext_item_taken(void* item, void* taker);
 int port_ext_allow_save_states(const char** reason);
 int port_ext_hide_player_model(void* mario);
 int port_ext_player_aim(void* mario, short* yaw, short* tilt);
+int port_ext_player_ground_tilt(void* mario);
 // hiddenPlayerParts: his head (the head joint, and the face, hair and cap hung
 // from it); FLUDD (not drawn; it still sprays)
 #define PORT_PLAYER_PART_HEAD  1u

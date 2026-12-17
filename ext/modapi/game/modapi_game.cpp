@@ -16,6 +16,11 @@
 #include <Camera/CameraMapTool.hpp>
 #include <Camera/CubeManagerBase.hpp>
 #include <GC2D/MessageUtil.hpp>
+#include <GC2D/GCConsole2.hpp>
+#include <JSystem/J2D/J2DTextBox.hpp>
+#include <JSystem/J2D/J2DWindow.hpp>
+#include <JSystem/JSupport/JSUMemoryInputStream.hpp>
+#include <JSystem/JSupport/JSUMemoryOutputStream.hpp>
 #include <GC2D/ShineTable.hpp>
 #include <JSystem/JKernel/JKRFileLoader.hpp>
 #include <JSystem/JDrama/JDRNameRefGen.hpp>
@@ -409,6 +414,14 @@ unsigned hiddenPlayerParts(void* m)
 	if (!m || m != (void*)PortPlayerMario(i) || i != PortViewer())
 		return 0;
 	return s_hiddenParts[i];
+}
+
+// player->set_ground_tilt: each player's Mario drawn laid along the ground (calcBaseMtx's slide pose)
+bool s_groundTilt[2];
+int playerGroundTilt(void* m)
+{
+	const int i = PortPlayerIndex(m);
+	return m && m == (void*)PortPlayerMario(i) && s_groundTilt[i] ? 1 : 0;
 }
 
 int playerAim(void* m, short* yaw, short* tilt)
@@ -1399,6 +1412,7 @@ struct Register {
 		e.shineTouch          = shineTouch;
 		e.objectModel         = objectModel;
 		e.playerAim           = playerAim;
+		e.playerGroundTilt    = playerGroundTilt;
 		e.hiddenPlayerParts   = hiddenPlayerParts;
 		port_ext_register(&s_extension);
 	}
@@ -1845,6 +1859,53 @@ extern "C" int modg_player_set_aim(int on, float yaw, float pitch)
 			m->mModelFaceAngle = m->mFaceAngle.y; // facing the way he moves again
 	}
 	return mario() ? 1 : 0;
+}
+
+// player->set_ground_tilt: he is drawn laid along the ground, as in the game's own slides
+extern "C" int modg_player_set_ground_tilt(int on)
+{
+	s_groundTilt[PortPlayerNow()] = on != 0;
+	return mario() ? 1 : 0;
+}
+
+// game->fludd_says: the HUD's FLUDD balloon (TGCConsole2's, as startAppearBalloon opens it for the game's
+// own hints) with a mod's text in place of a message's. The balloon's update reads the text from unk3D4
+// two letters a tick, so it stays in s_fluddText while it is up. Its priority (unk3F0) is the lowest, so a
+// game message wanting the balloon closes it and comes up after (startAppearBalloon's queue, unk3F4).
+static char s_fluddText[0x400];
+extern "C" int modg_fludd_says(const char* text, float seconds)
+{
+	TMarDirector* d = s_stageReady ? gpMarDirector : 0;
+	TGCConsole2* c  = d ? d->getConsole() : 0;
+	if (!c || !text || !c->unk3B0 || !c->unk3B4 || !c->unk3B8 || !c->unk3D4 || !c->unk3D8 || !c->unk3DC
+	    || d->mState == TMarDirector::STATE_UNK5 || c->unk10 != 0)
+		return 0;
+	memset(s_fluddText, 0, sizeof s_fluddText);
+	size_t n = 0;
+	for (const char* q = text; *q && n < sizeof s_fluddText - 2; q++) {
+		const unsigned char ch = (unsigned char)*q;
+		if (ch == '\n' || (ch >= 0x20 && ch < 0x7F && ch != '@' && ch != '#' && ch != '%' && ch != '$' && ch != '+'
+		                    && ch != '<' && ch != '>')) // (the balloon colours a word after those)
+			s_fluddText[n++] = (char)ch;
+	}
+	c->unk3F0 = 1;
+	c->unk3B0->setAlpha(0);
+	c->unk3B0->show();
+	JUTRect contents = JUTRect(c->unk3B0->getContentsBounds());
+	c->unk3B0->resize(c->unk3BC.getWidth(), c->unk3BC.getHeight() - contents.getHeight());
+	c->unk3B0->add(0, contents.getHeight());
+	((JSUMemoryOutputStream*)c->unk3D8)->setBuffer(c->unk3B4->getStringPtr(), 0x400);
+	((JSUMemoryOutputStream*)c->unk3DC)->setBuffer(c->unk3B8->getStringPtr(), 0x400);
+	((JSUMemoryInputStream*)c->unk3D4)->setBuffer(s_fluddText, 0x400);
+	c->unk3E0 = 0xFFFFFFFE; // (no message of the game's)
+	c->unk3F8 = 1;
+	int frames = seconds > 0 ? (int)(seconds * 30.0f) : (int)(n * c->unk3EC + c->unk3E8);
+	c->unk3E4 = frames > 0 ? frames : 1;
+	c->unk48  = 1;
+	c->unk14  = 0;
+	c->unk10  = 1;
+	SMSGetMSound()->startSoundSystemSE(0x88B0, 0, nullptr, 0); // (FLUDD's voice, as his hints start)
+	return 1;
 }
 
 // player->set_hidden_parts (API 1.5 beta 8): parts of him left out, the rest drawn

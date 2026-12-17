@@ -778,6 +778,14 @@ void dropRegistrations(SmsMod* m)
 		}
 		modg_select_player(-1);
 	}
+	if (m->tilts) { // Mario drawn as the game draws him again (each player's)
+		m->tilts = false;
+		for (int p = 0; p < 2; p++) {
+			modg_select_player(p);
+			modg_player_set_ground_tilt(0);
+		}
+		modg_select_player(-1);
+	}
 	if (m->holdsFludd) { // FLUDD back on his back (each player's)
 		m->holdsFludd = false;
 		for (int p = 0; p < 2; p++) {
@@ -1079,7 +1087,7 @@ const SmsGameApi s_game = {
 	modg_cube_count,    apiInCube,       apiObjectCount,      apiObjectInfo,         apiGround,
 	modg_object_type,   modg_object_health, apiSetHudHidden,     apiHudHidden,
 	modg_object_set_color, modg_object_set_tint, modg_particle, modg_ray, modg_splash, modg_clean_goop, modg_wall_at, apiSetViewDistance,
-	modg_out_of_walls,  modg_object_particle,
+	modg_out_of_walls,  modg_object_particle, modg_fludd_says,
 };
 
 int apiPlayerGet(SmsPlayer* out)
@@ -1099,6 +1107,14 @@ int apiPlayerSetAim(int on, float yaw, float pitch)
 	return modg_player_set_aim(on, yaw, pitch);
 }
 
+// player->set_ground_tilt: the mod that lays him along the ground, so it goes when it unloads
+int apiPlayerSetGroundTilt(int on)
+{
+	if (SmsMod* m = current())
+		m->tilts = m->tilts || on != 0;
+	return modg_player_set_ground_tilt(on);
+}
+
 // player->set_hidden_parts: each mod's parts, ORed, so a mod's go when it unloads
 int apiPlayerSetHiddenParts(uint32_t parts)
 {
@@ -1115,7 +1131,7 @@ const SmsPlayerApi s_player = {
 	modg_player_set_forward_speed, modg_player_set_health, modg_player_set_water,   modg_player_set_status,
 	modg_player_set_nozzle,        modg_player_set_fludd,  modg_player_set_outfit,   modg_player_set_yaw,
 	apiPlayerSetAim,               apiPlayerSetHiddenParts, modg_player_set_fall_start,
-	modg_player_burn,              modg_player_hurt,
+	modg_player_burn,              modg_player_hurt,       apiPlayerSetGroundTilt,
 };
 
 // This frame's camera, read once a frame for the projections.
