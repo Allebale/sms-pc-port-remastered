@@ -1870,7 +1870,8 @@ extern "C" int modg_player_set_ground_tilt(int on)
 
 // game->fludd_says: the HUD's FLUDD balloon (TGCConsole2's, as startAppearBalloon opens it for the game's
 // own hints) with a mod's text in place of a message's. The balloon's update reads the text from unk3D4
-// two letters a tick, so it stays in s_fluddText while it is up. Its priority (unk3F0) is the lowest, so a
+// two letters a tick, so it stays in s_fluddText while it is up; a mod's next text while it is up is written
+// over it at once (no closing and opening between: a count of 3, 2, 1). Its priority (unk3F0) is the lowest, so a
 // game message wanting the balloon closes it and comes up after (startAppearBalloon's queue, unk3F4).
 static char s_fluddText[0x400];
 extern "C" int modg_fludd_says(const char* text, float seconds)
@@ -1878,7 +1879,11 @@ extern "C" int modg_fludd_says(const char* text, float seconds)
 	TMarDirector* d = s_stageReady ? gpMarDirector : 0;
 	TGCConsole2* c  = d ? d->getConsole() : 0;
 	if (!c || !text || !c->unk3B0 || !c->unk3B4 || !c->unk3B8 || !c->unk3D4 || !c->unk3D8 || !c->unk3DC
-	    || d->mState == TMarDirector::STATE_UNK5 || c->unk10 != 0)
+	    || d->mState == TMarDirector::STATE_UNK5)
+		return 0;
+	// a mod's text up already (appearing, being written or shown, not closing): the new one written over it at once
+	const bool over = c->unk10 >= 1 && c->unk10 <= 3 && c->unk3E0 == 0xFFFFFFFE && c->unk3F4 == 0xFFFFFFFF;
+	if (c->unk10 != 0 && !over)
 		return 0;
 	memset(s_fluddText, 0, sizeof s_fluddText);
 	size_t n = 0;
@@ -1887,6 +1892,18 @@ extern "C" int modg_fludd_says(const char* text, float seconds)
 		if (ch == '\n' || (ch >= 0x20 && ch < 0x7F && ch != '@' && ch != '#' && ch != '%' && ch != '$' && ch != '+'
 		                    && ch != '<' && ch != '>')) // (the balloon colours a word after those)
 			s_fluddText[n++] = (char)ch;
+	}
+	if (over) {
+		memset(c->unk3B4->getStringPtr(), 0, 0x400);
+		memset(c->unk3B8->getStringPtr(), 0, 0x400);
+		((JSUMemoryOutputStream*)c->unk3D8)->setBuffer(c->unk3B4->getStringPtr(), 0x400);
+		((JSUMemoryOutputStream*)c->unk3DC)->setBuffer(c->unk3B8->getStringPtr(), 0x400);
+		((JSUMemoryInputStream*)c->unk3D4)->setBuffer(s_fluddText, 0x400);
+		int frames = seconds > 0 ? (int)(seconds * 30.0f) : (int)(n * c->unk3EC + c->unk3E8);
+		c->unk3E4 = frames > 0 ? frames : 1;
+		if (c->unk10 != 1)
+			c->unk10 = 2;
+		return 1;
 	}
 	c->unk3F0 = 1;
 	c->unk3B0->setAlpha(0);
