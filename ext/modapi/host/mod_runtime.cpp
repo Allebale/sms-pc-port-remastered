@@ -291,6 +291,7 @@ SmsMod* s_current = nullptr;
 SmsMod* s_captor  = nullptr;
 int s_nextOrder   = 0;
 std::vector<std::pair<SmsMod*, bool>> s_pendingOff; // menu requests, applied at the next frame
+std::vector<std::pair<SmsMod*, bool>> s_pendingTemp; // core->set_mod_on: on (true) or off for this session, at the next frame
 std::chrono::steady_clock::time_point s_start = std::chrono::steady_clock::now();
 double s_lastSave = 0;
 
@@ -766,6 +767,7 @@ void dropRegistrations(SmsMod* m)
 		s_captor = nullptr;
 	modg_models_unload(m); // its models gone
 	modg_world_forget_episode_names(m); // the game's episode names again
+	modg_bodies_unload(m); // and its bodies
 	if (m->hudHidden) {
 		m->hudHidden = 0; // what it hid is shown again (unless another mod hides it)
 		applyHudHidden();
@@ -775,6 +777,14 @@ void dropRegistrations(SmsMod* m)
 		for (int p = 0; p < 2; p++) {
 			modg_select_player(p);
 			modg_player_set_aim(0, 0.0f, 0.0f);
+		}
+		modg_select_player(-1);
+	}
+	if (m->tilts) { // Mario drawn as the game draws him again (each player's)
+		m->tilts = false;
+		for (int p = 0; p < 2; p++) {
+			modg_select_player(p);
+			modg_player_set_ground_tilt(0);
 		}
 		modg_select_player(-1);
 	}
@@ -922,6 +932,16 @@ int apiIsLoaded(const char* id)
 	SmsMod* m = id ? byId(id) : nullptr;
 	return m && m->state == SmsMod::LOADED;
 }
+// core->set_mod_on: another mod loaded or unloaded at the next frame, for this session only (the Mods menu's switch
+// and its saved off list are left as they are)
+int apiSetModOn(SmsMod* mod, const char* id, int on)
+{
+	SmsMod* m = id ? byId(id) : nullptr;
+	if (!m || m == mod)
+		return 0;
+	s_pendingTemp.push_back(std::make_pair(m, on != 0));
+	return 1;
+}
 const char* apiGameBuild(void) { return SMS_GAME_BUILD; }
 int apiPointerSize(void) { return (int)sizeof(void*); }
 double apiTime(void) { return now(); }
@@ -952,7 +972,7 @@ int apiHostRuntime(SmsMod* host, const char* runtime, SmsScriptStartFn start, Sm
 const SmsCoreApi s_core = {
 	sizeof(SmsCoreApi), apiLog,     apiSubscribe, apiUnsubscribe, apiEventId,    apiEmit,         apiProvide,
 	apiRequire,         apiModId,   apiModDir,    apiDataDir,     apiIsLoaded,   apiGameBuild,    apiPointerSize,
-	apiTime,            apiModInfo, apiHostRuntime,
+	apiTime,            apiModInfo, apiHostRuntime, apiSetModOn,
 };
 
 // ------------------------------------------------------------------ the API: game, player, camera, audio, native
@@ -980,8 +1000,16 @@ int apiHasShine(int shine) { return shine >= 0 && shine < 120 && modg_flag_get(0
 
 // The stage names the warp menu's list has (asked for once, filled by the game).
 std::map<int, std::string> s_areaNames;
+extern "C" int port_levels_area(void);
+extern "C" const char* port_levels_title(void);
 const char* apiAreaName(int area)
 {
+	// the custom levels' slot: the open level's name (ext/levels)
+	if (area >= 0 && area == port_levels_area()) {
+		const char* t = port_levels_title();
+		if (t && *t)
+			return t;
+	}
 	if (s_areaNames.empty()) {
 		const int n = port_warp_count();
 		for (int i = 0; i < n; i++) {
@@ -1071,7 +1099,7 @@ const SmsGameApi s_game = {
 	modg_cube_count,    apiInCube,       apiObjectCount,      apiObjectInfo,         apiGround,
 	modg_object_type,   modg_object_health, apiSetHudHidden,     apiHudHidden,
 	modg_object_set_color, modg_object_set_tint, modg_particle, modg_ray, modg_splash, modg_clean_goop, modg_wall_at, apiSetViewDistance,
-	modg_out_of_walls,  modg_object_particle,
+	modg_out_of_walls,  modg_object_particle, modg_fludd_says,
 };
 
 int apiPlayerGet(SmsPlayer* out)
@@ -1091,6 +1119,14 @@ int apiPlayerSetAim(int on, float yaw, float pitch)
 	return modg_player_set_aim(on, yaw, pitch);
 }
 
+// player->set_ground_tilt: the mod that lays him along the ground, so it goes when it unloads
+int apiPlayerSetGroundTilt(int on)
+{
+	if (SmsMod* m = current())
+		m->tilts = m->tilts || on != 0;
+	return modg_player_set_ground_tilt(on);
+}
+
 // player->set_hidden_parts: each mod's parts, ORed, so a mod's go when it unloads
 int apiPlayerSetHiddenParts(uint32_t parts)
 {
@@ -1098,7 +1134,7 @@ int apiPlayerSetHiddenParts(uint32_t parts)
 	if (!m)
 		return 0;
 	const int p       = modg_player_now(); // the player now (co-op: each their own)
-	m->hiddenParts[p] = parts & (SMS_PLAYER_PART_HEAD | SMS_PLAYER_PART_FLUDD);
+	m->hiddenParts[p] = parts & (SMS_PLAYER_PART_HEAD | SMS_PLAYER_PART_FLUDD | SMS_PLAYER_PART_CAP);
 	return applyHiddenParts(p);
 }
 
@@ -1107,7 +1143,8 @@ const SmsPlayerApi s_player = {
 	modg_player_set_forward_speed, modg_player_set_health, modg_player_set_water,   modg_player_set_status,
 	modg_player_set_nozzle,        modg_player_set_fludd,  modg_player_set_outfit,   modg_player_set_yaw,
 	apiPlayerSetAim,               apiPlayerSetHiddenParts, modg_player_set_fall_start,
-	modg_player_burn,              modg_player_hurt,
+	modg_player_burn,              modg_player_hurt,       apiPlayerSetGroundTilt,
+	modg_player_set_slide_velocity,
 };
 
 // This frame's camera, read once a frame for the projections.
@@ -1160,7 +1197,8 @@ int apiWorldToCanvas(const SmsVec3* p, float* x, float* y, float* depth)
 
 const SmsCameraApi s_camera = {sizeof(SmsCameraApi), apiCameraGet, apiWorldToCanvas};
 
-const SmsAudioApi s_audio = {sizeof(SmsAudioApi), modg_play_system_sound, modg_play_sound_at, modg_play_clip};
+const SmsAudioApi s_audio = {sizeof(SmsAudioApi), modg_play_system_sound, modg_play_sound_at, modg_play_clip,
+                             modg_play_music};
 
 const char* apiNativeBuild(void)
 {
@@ -1169,6 +1207,36 @@ const char* apiNativeBuild(void)
 }
 
 const SmsNativeApi s_native = {sizeof(SmsNativeApi), apiNativeBuild, modg_native};
+
+// ------------------------------------------------------------------ a model's parts
+// An actor's joints and one part's colour (ext/modapi/game/modapi_world.cpp), for a mod's own things
+// worn or held. Nothing in the game calls these.
+
+const SmsPartsApi s_parts = {sizeof(SmsPartsApi),       SMS_PARTS_MAGIC,          modg_parts_joint,
+                             modg_parts_joint_count,    modg_parts_joint_name,    modg_parts_tint,
+                             modg_parts_material_count, modg_parts_material_name,
+                             modg_parts_player_part,    modg_parts_yoshi_color,
+                             modg_parts_hide,           modg_parts_vertex_count,  modg_parts_vertex,
+                             modg_parts_set_vertex,     modg_parts_hide_joint,    modg_parts_worn_name,
+                             modg_parts_hide_worn,      modg_parts_freeze_anim,
+                             modg_parts_hud_picture};
+
+// ------------------------------------------------------------------ custom levels
+// ext/levels/game/levels_game.cpp: the levels installed, and going to one
+
+extern "C" int port_levels_count(void);
+extern "C" int port_levels_info(int index, SmsLevelInfo* out);
+extern "C" int port_levels_enter(int index);
+extern "C" int port_levels_current(void);
+extern "C" int port_levels_special_total(void);
+extern "C" void port_levels_set_after_shine(int next_episode);
+extern "C" int port_levels_after_shine(void);
+
+const SmsBodiesApi s_bodies = {sizeof(SmsBodiesApi), SMS_BODIES_MAGIC, modg_bodies_create, modg_bodies_place,
+                               modg_bodies_hide, modg_bodies_destroy, modg_bodies_standing};
+const SmsLevelsApi s_levels = {sizeof(SmsLevelsApi), SMS_LEVELS_MAGIC, port_levels_count, port_levels_info,
+                               port_levels_enter,    port_levels_current, port_levels_special_total,
+                               port_levels_set_after_shine, port_levels_after_shine};
 
 // ------------------------------------------------------------------ FLUDD held in view (first person)
 // ext/modapi/game/modapi_held_fludd.cpp: the mod that holds it, so it goes back when that one
@@ -1827,6 +1895,7 @@ const SmsApi g_api = {
 	&s_camera,      &g_drawApi,        &s_input,          &s_config, &s_audio, &s_native,
 	&s_netTable,    &s_world,          SMS_MOD_API_PRERELEASE, &g_files,
 	&s_heldFludd,       &s_water,          &s_actor,          &s_models,
+	&s_parts,       &s_levels,         &s_bodies,
 };
 
 void log(SmsMod* mod, int level, const char* fmt, ...)
@@ -2101,6 +2170,23 @@ extern "C" void modh_frame(uint32_t frame, int mode)
 		saveOffList();
 	}
 	s_pendingOff.clear();
+	for (auto& p : s_pendingTemp) { // (a mod's own asking: nothing saved)
+		SmsMod* m = p.first;
+		if (!p.second && m->state == SmsMod::LOADED) {
+			unloadMod(m);
+			m->state = SmsMod::OFF;
+			m->error = "switched off by a mod for now";
+			log(m, SMS_LOG_INFO, "switched off for now");
+		} else if (p.second && m->state != SmsMod::LOADED) {
+			m->state = SmsMod::FOUND;
+			if (!loadMod(m)) {
+				m->state = SmsMod::FAILED;
+				log(m, SMS_LOG_ERROR, "not loaded: %s", m->error.c_str());
+			} else
+				log(m, SMS_LOG_INFO, "switched on for now");
+		}
+	}
+	s_pendingTemp.clear();
 	if (s_hot && frame % 30 == 0)
 		hotReload();
 

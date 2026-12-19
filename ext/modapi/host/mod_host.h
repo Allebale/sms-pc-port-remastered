@@ -43,6 +43,7 @@ struct SmsMod {
 	std::vector<ModOption> options;
 	uint32_t hudHidden = 0; // game->set_hud_hidden: the HUD's parts this mod hides (SMS_HUD_*)
 	bool aims = false;      // player->set_aim: it turns Mario's body (a player's)
+	bool tilts = false;     // player->set_ground_tilt: it lays Mario along the ground (a player's)
 	bool holdsFludd = false; // held_fludd->set: FLUDD held in view (first person)
 	bool armsFludd  = false; // held_fludd->set_zoom, ->pose: FLUDD's zoom and pose
 	bool changesWorld = false; // game->set_view_distance, actor->set_model_scale

@@ -16,6 +16,11 @@
 #include <Camera/CameraMapTool.hpp>
 #include <Camera/CubeManagerBase.hpp>
 #include <GC2D/MessageUtil.hpp>
+#include <GC2D/GCConsole2.hpp>
+#include <JSystem/J2D/J2DTextBox.hpp>
+#include <JSystem/J2D/J2DWindow.hpp>
+#include <JSystem/JSupport/JSUMemoryInputStream.hpp>
+#include <JSystem/JSupport/JSUMemoryOutputStream.hpp>
 #include <GC2D/ShineTable.hpp>
 #include <JSystem/JKernel/JKRFileLoader.hpp>
 #include <JSystem/JDrama/JDRNameRefGen.hpp>
@@ -329,6 +334,7 @@ void chooseStageLoad()
 {
 	port_ext_clear_model_tints(); // game->object_set_tint's: the models go with the stage
 	clearPendingTints();          // ...and the actors
+	modg_parts_forget();          // api->parts' hidden joints and worn parts, likewise
 	if (!modh_wants(SMS_EV_STAGE_LOADING))
 		return;
 	TGameSequence& cur  = gpApplication.mCurrArea;
@@ -410,6 +416,14 @@ unsigned hiddenPlayerParts(void* m)
 	return s_hiddenParts[i];
 }
 
+// player->set_ground_tilt: each player's Mario drawn laid along the ground (calcBaseMtx's slide pose)
+bool s_groundTilt[2];
+int playerGroundTilt(void* m)
+{
+	const int i = PortPlayerIndex(m);
+	return m && m == (void*)PortPlayerMario(i) && s_groundTilt[i] ? 1 : 0;
+}
+
 int playerAim(void* m, short* yaw, short* tilt)
 {
 	const int i = PortPlayerIndex(m);
@@ -420,8 +434,26 @@ int playerAim(void* m, short* yaw, short* tilt)
 	return 1;
 }
 
+// player->set_hidden_parts' SMS_PLAYER_PART_CAP: his cap and the hair drawn without it (TMarioCap's first two
+// models) left out as he is entered for drawing, in every view, unless he wears the diving helmet. The cap
+// shows them again as it works out his next frame, so this is done each time.
+void hideCap(void* m)
+{
+	const int i = PortPlayerIndex(m);
+	TMario* mario = (TMario*)m;
+	if (!m || i < 0 || i > 1 || m != (void*)PortPlayerMario(i) || !(s_hiddenParts[i] & PORT_PLAYER_PART_CAP))
+		return;
+	TMarioCap* cap = mario->mCap;
+	if (!cap || cap->isModelActive(TMarioCap::E_CAP_MODEL_HELMET))
+		return;
+	for (int k = 0; k < 2; k++)
+		if (cap->unk10[k] && cap->unk10[k]->getModelData())
+			cap->unk10[k]->getModelData()->onFlag1OnAllShapes();
+}
+
 int hidePlayerModel(void* m)
 {
+	hideCap(m);
 	if (!modh_wants(SMS_EV_HIDE_PLAYER_MODEL))
 		return 0;
 	if (PortPlayers() == 2 && PortPlayerIndex(m) != PortViewer())
@@ -625,6 +657,9 @@ void vecOf(SmsVec3* v, const JGeometry::TVec3<f32>& p) { setVec(v, p.x, p.y, p.z
 // The game mode and the pause, as they change (SMS_EV_MODE_CHANGED,
 // SMS_EV_PAUSE), from the top of each frame.
 int s_lastMode = -1, s_pauseKind = -1;
+} // namespace
+extern "C" void port_music_pause(int paused); // platform/audio/port_clips.cpp
+namespace {
 
 int pauseKind()
 {
@@ -645,6 +680,7 @@ void watchModeAndPause()
 	const int mode = gameMode();
 	if (mode != s_lastMode) {
 		port_ext_clear_model_tints(); // the models went with the stage
+		modg_parts_forget();
 		if (s_lastMode >= 0 && modh_wants(SMS_EV_MODE_CHANGED)) {
 			SmsEvMode ev;
 			ev.from = s_lastMode;
@@ -669,6 +705,7 @@ void watchModeAndPause()
 			modh_dispatch(SMS_EV_PAUSE, &ev, sizeof ev);
 		}
 		s_pauseKind = kind;
+		port_music_pause(kind >= 0); // a mod's music held still while paused (platform/audio/port_clips.cpp)
 	}
 }
 
@@ -1020,9 +1057,12 @@ void talk(int what, void* npc, unsigned* message, unsigned flags)
 	ev.npc     = npc ? obj((TBaseNPC*)npc) : 0;
 	ev.message = message ? *message : 0;
 	ev.last    = what == PORT_TALK_MESSAGE && (flags & 1) ? 1 : 0;
+	ev.text    = 0;
 	modh_dispatch(SMS_EV_TALK, &ev, sizeof ev);
 	if (message)
 		*message = ev.message;
+	if (what != PORT_TALK_END && ev.text)
+		port_ext_set_talk_text(ev.text);
 }
 
 void demoCameraEnd(const char* name, void* actor, int forced)
@@ -1375,6 +1415,7 @@ struct Register {
 		e.shineTouch          = shineTouch;
 		e.objectModel         = objectModel;
 		e.playerAim           = playerAim;
+		e.playerGroundTilt    = playerGroundTilt;
 		e.hiddenPlayerParts   = hiddenPlayerParts;
 		port_ext_register(&s_extension);
 	}
@@ -1735,6 +1776,21 @@ extern "C" int modg_player_set_velocity(const SmsVec3* vel)
 	return 1;
 }
 
+// player->set_slide_velocity: the game's own slide (doSliding/slideProcess move him by mSlideVelX/Z and stop the slide on
+// flat ground once it has died away; mVel and mForwardVel follow it there)
+extern "C" int modg_player_set_slide_velocity(const SmsVec3* vel)
+{
+	TMario* m = mario();
+	if (!m || !vel)
+		return 0;
+	m->mSlideVelX = vel->x;
+	m->mSlideVelZ = vel->z;
+	m->mVel.x     = vel->x;
+	m->mVel.z     = vel->z;
+	m->mForwardVel = sqrtf(vel->x * vel->x + vel->z * vel->z);
+	return 1;
+}
+
 extern "C" int modg_player_set_forward_speed(float speed)
 {
 	TMario* m = mario();
@@ -1821,6 +1877,70 @@ extern "C" int modg_player_set_aim(int on, float yaw, float pitch)
 			m->mModelFaceAngle = m->mFaceAngle.y; // facing the way he moves again
 	}
 	return mario() ? 1 : 0;
+}
+
+// player->set_ground_tilt: he is drawn laid along the ground, as in the game's own slides
+extern "C" int modg_player_set_ground_tilt(int on)
+{
+	s_groundTilt[PortPlayerNow()] = on != 0;
+	return mario() ? 1 : 0;
+}
+
+// game->fludd_says: the HUD's FLUDD balloon (TGCConsole2's, as startAppearBalloon opens it for the game's
+// own hints) with a mod's text in place of a message's. The balloon's update reads the text from unk3D4
+// two letters a tick, so it stays in s_fluddText while it is up; a mod's next text while it is up is written
+// over it at once (no closing and opening between: a count of 3, 2, 1). Its priority (unk3F0) is the lowest, so a
+// game message wanting the balloon closes it and comes up after (startAppearBalloon's queue, unk3F4).
+static char s_fluddText[0x400];
+extern "C" int modg_fludd_says(const char* text, float seconds)
+{
+	TMarDirector* d = s_stageReady ? gpMarDirector : 0;
+	TGCConsole2* c  = d ? d->getConsole() : 0;
+	if (!c || !text || !c->unk3B0 || !c->unk3B4 || !c->unk3B8 || !c->unk3D4 || !c->unk3D8 || !c->unk3DC
+	    || d->mState == TMarDirector::STATE_UNK5)
+		return 0;
+	// a mod's text up already (appearing, being written or shown, not closing): the new one written over it at once
+	const bool over = c->unk10 >= 1 && c->unk10 <= 3 && c->unk3E0 == 0xFFFFFFFE && c->unk3F4 == 0xFFFFFFFF;
+	if (c->unk10 != 0 && !over)
+		return 0;
+	memset(s_fluddText, 0, sizeof s_fluddText);
+	size_t n = 0;
+	for (const char* q = text; *q && n < sizeof s_fluddText - 2; q++) {
+		const unsigned char ch = (unsigned char)*q;
+		if (ch == '\n' || (ch >= 0x20 && ch < 0x7F && ch != '@' && ch != '#' && ch != '%' && ch != '$' && ch != '+'
+		                    && ch != '<' && ch != '>')) // (the balloon colours a word after those)
+			s_fluddText[n++] = (char)ch;
+	}
+	if (over) {
+		memset(c->unk3B4->getStringPtr(), 0, 0x400);
+		memset(c->unk3B8->getStringPtr(), 0, 0x400);
+		((JSUMemoryOutputStream*)c->unk3D8)->setBuffer(c->unk3B4->getStringPtr(), 0x400);
+		((JSUMemoryOutputStream*)c->unk3DC)->setBuffer(c->unk3B8->getStringPtr(), 0x400);
+		((JSUMemoryInputStream*)c->unk3D4)->setBuffer(s_fluddText, 0x400);
+		int frames = seconds > 0 ? (int)(seconds * 30.0f) : (int)(n * c->unk3EC + c->unk3E8);
+		c->unk3E4 = frames > 0 ? frames : 1;
+		if (c->unk10 != 1)
+			c->unk10 = 2;
+		return 1;
+	}
+	c->unk3F0 = 1;
+	c->unk3B0->setAlpha(0);
+	c->unk3B0->show();
+	JUTRect contents = JUTRect(c->unk3B0->getContentsBounds());
+	c->unk3B0->resize(c->unk3BC.getWidth(), c->unk3BC.getHeight() - contents.getHeight());
+	c->unk3B0->add(0, contents.getHeight());
+	((JSUMemoryOutputStream*)c->unk3D8)->setBuffer(c->unk3B4->getStringPtr(), 0x400);
+	((JSUMemoryOutputStream*)c->unk3DC)->setBuffer(c->unk3B8->getStringPtr(), 0x400);
+	((JSUMemoryInputStream*)c->unk3D4)->setBuffer(s_fluddText, 0x400);
+	c->unk3E0 = 0xFFFFFFFE; // (no message of the game's)
+	c->unk3F8 = 1;
+	int frames = seconds > 0 ? (int)(seconds * 30.0f) : (int)(n * c->unk3EC + c->unk3E8);
+	c->unk3E4 = frames > 0 ? frames : 1;
+	c->unk48  = 1;
+	c->unk14  = 0;
+	c->unk10  = 1;
+	SMSGetMSound()->startSoundSystemSE(0x88B0, 0, nullptr, 0); // (FLUDD's voice, as his hints start)
+	return 1;
 }
 
 // player->set_hidden_parts (API 1.5 beta 8): parts of him left out, the rest drawn
