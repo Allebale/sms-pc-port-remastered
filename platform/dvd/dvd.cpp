@@ -368,16 +368,11 @@ bool read_host(const std::string& path, std::vector<u8>& out)
 	return true;
 }
 
-// Replaces files in RARC archive `a` (big-endian, as on the disc): the new
-// data is appended and the file entries pointed at it. Only replaces; the
-// archive's folders and file list stay as they are.
-bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& files, const char* name)
+// Every file's path below a RARC archive's root folder, lower case ("/timg/x.bti") -> its entry.
+bool rarc_paths(const std::vector<u8>& a, std::map<std::string, u32>& paths)
 {
-	if (a.size() < 0x40 || memcmp(a.data(), "RARC", 4) || be32(&a[0x18]) != 0) {
-		port_log("[dvd] %s: not an archive this can change\n", name);
+	if (a.size() < 0x40 || memcmp(a.data(), "RARC", 4) || be32(&a[0x18]) != 0)
 		return false;
-	}
-	u32 dataStart = 0x20 + be32(&a[0x0C]);
 	u32 nodeCount = be32(&a[0x20]), nodes = 0x20 + be32(&a[0x24]);
 	u32 entryCount = be32(&a[0x28]), entries = 0x20 + be32(&a[0x2C]);
 	u32 strings = 0x20 + be32(&a[0x34]);
@@ -389,8 +384,6 @@ bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& 
 			n += (char)tolower(a[i]);
 		return n;
 	};
-	// every file's path below the root folder -> its entry
-	std::map<std::string, u32> paths;
 	std::vector<std::pair<u32, std::string>> todo = { { 0u, std::string() } };
 	while (!todo.empty()) {
 		auto [node, path] = todo.back();
@@ -410,6 +403,23 @@ bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& 
 				paths[path + "/" + n] = k;
 		}
 	}
+	return true;
+}
+
+// Replaces files in RARC archive `a` (big-endian, as on the disc): the new
+// data is appended and the file entries pointed at it. Only replaces; the
+// archive's folders and file list stay as they are.
+bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& files, const char* name)
+{
+	if (a.size() < 0x40 || memcmp(a.data(), "RARC", 4) || be32(&a[0x18]) != 0) {
+		port_log("[dvd] %s: not an archive this can change\n", name);
+		return false;
+	}
+	u32 dataStart = 0x20 + be32(&a[0x0C]);
+	std::map<std::string, u32> paths;
+	if (!rarc_paths(a, paths))
+		return false;
+	u32 entries = 0x20 + be32(&a[0x2C]);
 	int done = 0;
 	for (const auto& f : files) {
 		auto it = paths.find(f.first);
@@ -884,6 +894,41 @@ extern "C" void* port_dvd_read_file(const char* path, size_t* size)
 	}
 	*size = fi.length;
 	return buf;
+}
+
+// port_dvd_read_file, or with `member` ("timg/x.bti") that file of the archive
+// at `path` (Yaz0 or not). malloc'd, NULL if there is none.
+extern "C" void* port_dvd_read_file_in(const char* path, const char* member, size_t* size)
+{
+	void* file = port_dvd_read_file(path, size);
+	if (!file || !member)
+		return file;
+	std::vector<u8> arc((u8*)file, (u8*)file + *size), raw;
+	free(file);
+	if (arc.size() >= 4 && !memcmp(arc.data(), "Yaz0", 4)) {
+		if (!yaz0_decode(arc, raw))
+			return NULL;
+		arc.swap(raw);
+	}
+	std::map<std::string, u32> paths;
+	if (!rarc_paths(arc, paths))
+		return NULL;
+	std::string want = "/";
+	for (const char* p = member + (*member == '/'); *p; p++)
+		want += (char)tolower((unsigned char)*p);
+	auto it = paths.find(want);
+	if (it == paths.end())
+		return NULL;
+	const u8* e = &arc[0x20 + be32(&arc[0x2C]) + it->second * 20];
+	const size_t off = 0x20 + (size_t)be32(&arc[0x0C]) + be32(e + 8), n = be32(e + 12);
+	if (off > arc.size() || n > arc.size() - off)
+		return NULL;
+	void* out = malloc(n ? n : 1);
+	if (!out)
+		return NULL;
+	memcpy(out, arc.data() + off, n);
+	*size = n;
+	return out;
 }
 
 // Serve `path` (an existing disc file) from memory instead of the disc.

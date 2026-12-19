@@ -330,6 +330,7 @@ void GXPC_ModLayerCanvas(float* w, float* h);
 // 0 on failure. Uploaded on the GL thread when first drawn. Any thread.
 uint32_t GXPC_ModImageCreate(const uint8_t* rgba, int w, int h);
 uint32_t GXPC_ModImageLoad(const char* path, int* w, int* h);
+uint32_t GXPC_ModImageFromBTI(const uint8_t* bti, size_t size, int* w, int* h); /* a disc texture */
 void GXPC_ModImageFree(uint32_t image);
 // Keys for the native mods: the hook sees every key event the port's own
 // menus and keys leave, before the controls; returning non-zero keeps it from
