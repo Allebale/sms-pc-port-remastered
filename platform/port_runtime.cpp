@@ -578,8 +578,11 @@ static void log_mapping_at(uintptr_t at, size_t size)
 static void map_mem1()
 {
 	// 64-bit hosts: objects holding pointers are larger, and the fixed-size
-	// heaps grow with them (PORT_HEAP64), so give the game more MEM1.
-	u32 mb = sizeof(void*) == 8 ? 64 : 24;
+	// heaps grow with them (PORT_HEAP64), so give the game more MEM1: 96 MB,
+	// as a big custom level needs more than 64 (Christmas Mountain's stage heap
+	// ran out at 64, with or without mods). Only the pages the game touches
+	// take memory, so a stage of the game's own takes no more than with 64.
+	u32 mb = sizeof(void*) == 8 ? 96 : 24;
 	if (const char* e = getenv("SMS_MEM_MB"))
 		mb = (u32)atoi(e);
 	port_mem1_size = mb << 20;
