@@ -5,6 +5,7 @@
 // made it, kept as the manager makes drops and moves them down as others end
 // (port_water_drop_made/moved, patch zzzzzzzzzz-coop-water-owner).
 
+#include <stdint.h>
 #include "../modapi_bridge.h"
 #include "port_ext.h"
 
@@ -22,16 +23,31 @@
 #include <Map/MapData.hpp>
 #include <Map/MapCollisionData.hpp>
 #include <NPC/NpcBase.hpp>
+#include <JSystem/J3D/J3DGraphBase/J3DSys.hpp>
+#include <JSystem/J3D/J3DGraphAnimator/J3DJoint.hpp>
+#include <Strategic/ObjModel.hpp>
+#include <Strategic/SharedParts.hpp>
+#include <NPC/NpcInitData.hpp>
+#include <NPC/NpcParts.hpp>
 #include <Strategic/LiveManager.hpp>
 #include <Player/Mario.hpp>
 #include <Player/ModelWaterManager.hpp>
 #include <Player/NozzleBase.hpp>
 #include <M3DUtil/MActor.hpp>
 #include <JSystem/J3D/J3DGraphAnimator/J3DModel.hpp>
+#include <JSystem/J3D/J3DGraphBase/J3DMaterial.hpp>
+#include <JSystem/J3D/J3DGraphBase/J3DShape.hpp>
+#include <JSystem/J3D/J3DGraphBase/J3DPacket.hpp>
+#include <JSystem/JUtility/JUTNameTab.hpp>
 #include <Player/SplashManager.hpp>
 #include <Map/PollutionManager.hpp>
 #include <MoveBG/MapObjManager.hpp>
 #include <Player/WaterGun.hpp>
+#include <Player/Yoshi.hpp>
+#include <sms_gx/gx_pc.h>
+#include <M3DUtil/M3UModelMario.hpp>
+#include <M3DUtil/MActor.hpp>
+#include <JSystem/J3D/J3DGraphAnimator/J3DAnimation.hpp>
 #include <Strategic/HitActor.hpp>
 #include <Strategic/LiveActor.hpp>
 #include <System/EmitterViewObj.hpp>
@@ -648,6 +664,583 @@ extern "C" int modg_clean_goop(const SmsVec3* at, float radius)
 	return 1;
 }
 
+// ------------------------------------------------------------------ a model's parts (api->parts)
+
+namespace {
+// Handles for the player's own models (api->parts' player_part): addresses of this array, never objects
+char s_playerParts[3];
+J3DModel* playerPartModel(int which)
+{
+	TMario* m = gpMarioOriginal;
+	if (!m)
+		return 0;
+	switch (which) {
+	case SMS_PARTS_MARIO:
+		return m->getM3UModel() ? m->getM3UModel()->getModel() : 0;
+	case SMS_PARTS_YOSHI: {
+		TYoshi* y = SMS_GetYoshi();
+		return y && y->isHatched() && y->mActor ? y->mActor->getModel() : 0;
+	}
+	case SMS_PARTS_FLUDD: {
+		TWaterGun* g = m->getFludd();
+		return g && g->mFluddModel ? g->mFluddModel->getModel() : 0;
+	}
+	}
+	return 0;
+}
+J3DModel* partsModel(SmsObject o)
+{
+	const char* c = (const char*)o;
+	if (c >= s_playerParts && c < s_playerParts + 3) {
+		J3DModel* md = playerPartModel((int)(c - s_playerParts));
+		return md && md->getModelData() ? md : 0;
+	}
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	J3DModel* md = a->getMActor() ? a->getMActor()->getModel() : a->getModel();
+	return md && md->getModelData() ? md : 0;
+}
+} // namespace
+
+// Joint `name` (NULL or "" the first) of an actor's model, as it was last posed: its matrix
+extern "C" int modg_parts_joint(SmsObject o, const char* name, float out[3][4])
+{
+	J3DModel* md = partsModel(o);
+	if (!md || !out)
+		return 0;
+	J3DModelData* data = md->getModelData();
+	int index          = 0;
+	if (name && name[0]) {
+		JUTNameTab* names = data->getJointName();
+		index             = names ? names->getIndex(name) : -1;
+	}
+	if (index < 0 || index >= (int)data->getJointNum())
+		return 0;
+	MtxPtr m = md->getAnmMtx(index);
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 4; c++)
+			out[r][c] = m[r][c];
+	return 1;
+}
+
+extern "C" int modg_parts_joint_count(SmsObject o)
+{
+	J3DModel* md = partsModel(o);
+	return md ? (int)md->getModelData()->getJointNum() : 0;
+}
+
+extern "C" const char* modg_parts_joint_name(SmsObject o, int index)
+{
+	J3DModel* md      = partsModel(o);
+	JUTNameTab* names = md ? md->getModelData()->getJointName() : 0;
+	if (!names || index < 0 || index >= (int)md->getModelData()->getJointNum())
+		return 0;
+	return names->getName((u16)index);
+}
+
+// The parts drawn with a material whose name holds `material`, of this actor's model only (its own
+// shape packets), drawn in a colour: game->object_set_tint's, a part at a time
+extern "C" int modg_parts_tint(SmsObject o, const char* material, SmsColor color)
+{
+	J3DModel* md = partsModel(o);
+	if (!md || !md->getShapePacketArray())
+		return 0;
+	J3DModelData* data = md->getModelData();
+	JUTNameTab* names  = data->getMaterialName();
+	int parts          = 0;
+	for (u16 i = 0; i < data->getMaterialNum(); i++) {
+		const char* name = names ? names->getName(i) : 0;
+		if (material && material[0] && (!name || !strstr(name, material)))
+			continue;
+		J3DMaterial* mat = data->getMaterialNodePointer(i);
+		J3DShape* shape  = mat ? mat->getShape() : 0;
+		if (!shape || shape->getIndex() >= data->getShapeNum())
+			continue;
+		J3DShapePacket* packet = md->getShapePacket((u16)shape->getIndex());
+		port_ext_set_model_tint(packet, packet, (unsigned)sizeof(J3DShapePacket), color);
+		parts++;
+	}
+	return parts;
+}
+
+extern "C" int modg_parts_material_count(SmsObject o)
+{
+	J3DModel* md = partsModel(o);
+	return md ? (int)md->getModelData()->getMaterialNum() : 0;
+}
+
+extern "C" const char* modg_parts_material_name(SmsObject o, int index)
+{
+	J3DModel* md      = partsModel(o);
+	JUTNameTab* names = md ? md->getModelData()->getMaterialName() : 0;
+	if (!names || index < 0 || index >= (int)md->getModelData()->getMaterialNum())
+		return 0;
+	return names->getName((u16)index);
+}
+
+// The parts drawn with a material whose name holds `material` left out of drawing (their shapes' visible
+// flag: J3DShpFlag_Visible set hides one), or drawn again
+extern "C" int modg_parts_hide(SmsObject o, const char* material, int hidden)
+{
+	J3DModel* md = partsModel(o);
+	if (!md)
+		return 0;
+	J3DModelData* data = md->getModelData();
+	JUTNameTab* names  = data->getMaterialName();
+	int parts          = 0;
+	for (u16 i = 0; i < data->getMaterialNum(); i++) {
+		const char* name = names ? names->getName(i) : 0;
+		if (material && material[0] && (!name || !strstr(name, material)))
+			continue;
+		J3DMaterial* mat = data->getMaterialNodePointer(i);
+		J3DShape* shape  = mat ? mat->getShape() : 0;
+		if (!shape)
+			continue;
+		if (hidden)
+			shape->onFlag(J3DShpFlag_Visible);
+		else
+			shape->offFlag(J3DShpFlag_Visible);
+		parts++;
+	}
+	return parts;
+}
+
+// A model's vertex positions (api->parts' vertex, set_vertex): its position array as the file has it (each
+// vertex in its own joint's frame when it hangs on one), in the array's own number format and byte order
+namespace {
+struct PosArray {
+	u8* base;
+	int type, frac, comps;
+	bool be;
+	u32 count;
+};
+bool posArray(SmsObject o, PosArray& a)
+{
+	J3DModel* md = partsModel(o);
+	if (!md)
+		return false;
+	J3DVertexData& vd = md->getModelData()->getVertexData();
+	a.base           = (u8*)vd.getVtxPosArray();
+	a.count          = vd.getVtxNum();
+	a.type = -1, a.frac = 0, a.comps = 3;
+	for (GXVtxAttrFmtList* f = vd.getVtxAttrFmtList(); f && f->attr != GX_VA_NULL; f++)
+		if (f->attr == GX_VA_POS) {
+			a.type = f->type, a.frac = f->frac, a.comps = f->cnt == GX_POS_XY ? 2 : 3;
+			break;
+		}
+	if (!a.base || a.type < 0 || a.type > GX_F32)
+		return false;
+	a.be = GXPC_IsBigEndianData(a.base) != 0;
+	return true;
+}
+int compSize(int type) { return type == GX_F32 ? 4 : (type == GX_S16 || type == GX_U16) ? 2 : 1; }
+float readComp(const PosArray& a, const u8* p)
+{
+	u32 raw = 0;
+	const int n = compSize(a.type);
+	for (int k = 0; k < n; k++)
+		raw |= (u32)p[a.be ? k : n - 1 - k] << (8 * (n - 1 - k));
+	float scale = 1.0f / (float)(1 << a.frac);
+	switch (a.type) {
+	case GX_U8: return (float)(u8)raw * scale;
+	case GX_S8: return (float)(s8)raw * scale;
+	case GX_U16: return (float)(u16)raw * scale;
+	case GX_S16: return (float)(s16)raw * scale;
+	default: {
+		float f;
+		memcpy(&f, &raw, 4);
+		return f;
+	}
+	}
+}
+void writeComp(const PosArray& a, u8* p, float value)
+{
+	u32 raw;
+	float scaled = value * (float)(1 << a.frac);
+	float rounded = scaled < 0 ? scaled - 0.5f : scaled + 0.5f;
+	switch (a.type) {
+	case GX_U8: raw = (u8)(rounded < 0 ? 0 : (rounded > 255 ? 255 : rounded)); break;
+	case GX_S8: raw = (u8)(s8)(rounded < -128 ? -128 : (rounded > 127 ? 127 : rounded)); break;
+	case GX_U16: raw = (u16)(rounded < 0 ? 0 : (rounded > 65535 ? 65535 : rounded)); break;
+	case GX_S16: raw = (u16)(s16)(rounded < -32768 ? -32768 : (rounded > 32767 ? 32767 : rounded)); break;
+	default: memcpy(&raw, &value, 4); break;
+	}
+	const int n = compSize(a.type);
+	for (int k = 0; k < n; k++)
+		p[a.be ? k : n - 1 - k] = (u8)(raw >> (8 * (n - 1 - k)));
+}
+} // namespace
+
+extern "C" int modg_parts_vertex_count(SmsObject o)
+{
+	PosArray a;
+	return posArray(o, a) ? (int)a.count : 0;
+}
+
+extern "C" int modg_parts_vertex(SmsObject o, int index, float out[3])
+{
+	PosArray a;
+	if (!out || !posArray(o, a) || index < 0 || (u32)index >= a.count)
+		return 0;
+	const u8* p = a.base + (size_t)index * a.comps * compSize(a.type);
+	for (int c = 0; c < 3; c++)
+		out[c] = c < a.comps ? readComp(a, p + c * compSize(a.type)) : 0.0f;
+	return 1;
+}
+
+extern "C" int modg_parts_set_vertex(SmsObject o, int index, const float in[3])
+{
+	PosArray a;
+	if (!in || !posArray(o, a) || index < 0 || (u32)index >= a.count)
+		return 0;
+	u8* p = a.base + (size_t)index * a.comps * compSize(a.type);
+	for (int c = 0; c < a.comps; c++)
+		writeComp(a, p + c * compSize(a.type), in[c]);
+	return 1;
+}
+
+extern "C" SmsObject modg_parts_player_part(int which)
+{
+	if (which < 0 || which > 2 || !playerPartModel(which))
+		return 0;
+	return (SmsObject)&s_playerParts[which];
+}
+
+// Yoshi's body colours, one a fruit (TYoshi's bodyColor, which he moves towards each frame): all four
+// the mod's colour, or the game's own back
+// The decomp exports it as the plain symbol "bodyColor" (modhook-02-retail-table-exports.patch); a C
+// name would be "_bodyColor" on 32-bit Windows, so it is named by that symbol. On macOS the export is
+// "_bodyColor" (modhook-zz-macos-data-exports.patch), which is the C name there.
+#if defined(__APPLE__)
+extern "C" GXColor bodyColor[4];
+#else
+extern GXColor bodyColor[4] __asm__("bodyColor");
+#endif
+extern "C" int modg_parts_yoshi_color(SmsColor color)
+{
+	static GXColor s_own[4];
+	static bool s_saved;
+	if (!s_saved) {
+		for (int i = 0; i < 4; i++)
+			s_own[i] = bodyColor[i];
+		s_saved = true;
+	}
+	for (int i = 0; i < 4; i++) {
+		GXColor c = {(u8)(color >> 24), (u8)(color >> 16), (u8)(color >> 8), 0xFF};
+		bodyColor[i] = (color & 0xFF) ? c : s_own[i];
+	}
+	return 1;
+}
+
+// ------------------------------------------------------------------ joints hidden, worn parts left off (api->parts)
+
+// A joint hidden (api->parts' hide_joint): as the model is posed, that joint (and with it every joint under
+// it) shrunk to a hundredth about its own place, so what hangs on it is too small to see. Done in the
+// joint's calc callback (J3DMtxCalcBasic::recursiveCalc calls it right after the joint's matrix is made,
+// before its children's): the game's own callback on that joint, if any, still runs first. The callbacks
+// sit on the model data, shared by every actor drawn with it; which models are hidden is kept here.
+namespace {
+struct HiddenJoint {
+	J3DModel* model;
+	u16 jnt;
+};
+const int kMostHiddenJoints = 128;
+HiddenJoint s_hiddenJoints[kMostHiddenJoints];
+int s_hiddenJointCount;
+
+struct HookedJoint {
+	J3DNode* node;
+	J3DNodeCallBack own; // the game's callback there before ours (0 none)
+};
+const int kMostHooked = 512;
+HookedJoint s_hooked[kMostHooked];
+int s_hookedCount, s_hookedNext;
+
+J3DNodeCallBack ownCallBack(J3DNode* node)
+{
+	for (int i = 0; i < s_hookedCount; i++)
+		if (s_hooked[i].node == node)
+			return s_hooked[i].own;
+	return 0;
+}
+
+void shrinkMtx(MtxPtr m, f32 k)
+{
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 3; c++)
+			m[r][c] *= k;
+}
+
+BOOL hiddenJointCallBack(J3DNode* node, BOOL timing)
+{
+	J3DNodeCallBack own = ownCallBack(node);
+	BOOL result         = own ? own(node, timing) : TRUE;
+	if (timing != 0)
+		return result;
+	J3DModel* md = j3dSys.getModel();
+	const u16 jnt = static_cast<J3DJoint*>(node)->getJntNo();
+	for (int i = 0; i < s_hiddenJointCount; i++) {
+		if (s_hiddenJoints[i].model != md || s_hiddenJoints[i].jnt != jnt)
+			continue;
+		const f32 k = 0.01f; // not 0: the normals' matrices are inverted, and a hundredth is gone from view
+		shrinkMtx(J3DSys::mCurrentMtx, k);
+		shrinkMtx(md->getAnmMtx(jnt), k);
+		J3DSys::mCurrentS.x *= k;
+		J3DSys::mCurrentS.y *= k;
+		J3DSys::mCurrentS.z *= k;
+		break;
+	}
+	return result;
+}
+
+// Our callback on the joint (once: a node already ours keeps the callback it had kept)
+bool hookJoint(J3DNode* node)
+{
+	if (node->getCallBack() == hiddenJointCallBack)
+		return true;
+	int slot = -1;
+	for (int i = 0; i < s_hookedCount && slot < 0; i++)
+		if (s_hooked[i].node == node) // a node gone with an earlier stage, its memory used again
+			slot = i;
+	if (slot < 0) {
+		if (s_hookedCount < kMostHooked)
+			slot = s_hookedCount++;
+		else // full after many stages: the oldest, long gone with its stage
+			slot = s_hookedNext++ % kMostHooked;
+	}
+	s_hooked[slot].node = node;
+	s_hooked[slot].own  = node->getCallBack();
+	node->setCallBack(hiddenJointCallBack);
+	return true;
+}
+
+int hideJointOf(J3DModel* md, const char* name, int hidden)
+{
+	if (!md || !md->getModelData())
+		return 0;
+	J3DModelData* data = md->getModelData();
+	JUTNameTab* names  = data->getJointName();
+	const int index    = names ? names->getIndex(name) : -1;
+	if (index < 0 || index >= (int)data->getJointNum())
+		return 0;
+	int at = -1;
+	for (int i = 0; i < s_hiddenJointCount && at < 0; i++)
+		if (s_hiddenJoints[i].model == md && s_hiddenJoints[i].jnt == (u16)index)
+			at = i;
+	if (!hidden) {
+		if (at >= 0)
+			s_hiddenJoints[at] = s_hiddenJoints[--s_hiddenJointCount];
+		return 1;
+	}
+	if (at >= 0)
+		return 1;
+	if (s_hiddenJointCount >= kMostHiddenJoints)
+		return 0;
+	J3DNode* node = data->getJointNodePointer((u16)index);
+	if (!node || !hookJoint(node))
+		return 0;
+	s_hiddenJoints[s_hiddenJointCount].model = md;
+	s_hiddenJoints[s_hiddenJointCount].jnt   = (u16)index;
+	s_hiddenJointCount++;
+	return 1;
+}
+
+// A character's worn parts left off (api->parts' hide_worn): its TNpcParts place emptied, as a
+// character made without that part has it (every reader of the places skips an empty one), the part
+// kept here to put back
+struct LeftOff {
+	TBaseNPC* npc;
+	int index, lod;
+	TSharedParts* part;
+};
+const int kMostLeftOff = 256;
+LeftOff s_leftOff[kMostLeftOff];
+int s_leftOffCount;
+
+TBaseNPC* npcOf(SmsObject o)
+{
+	TLiveActor* a = liveActor(o);
+	return a ? dynamic_cast<TBaseNPC*>(a) : 0;
+}
+} // namespace
+
+extern "C" int modg_parts_hide_joint(SmsObject o, const char* name, int hidden)
+{
+	if (!name || !name[0])
+		return 0;
+	const char* c = (const char*)o;
+	if (c >= s_playerParts && c < s_playerParts + 3)
+		return hideJointOf(partsModel(o), name, hidden);
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	// every model of its own (a character's far and close ones alike), or its one model
+	int done = 0;
+	TMActorKeeper* keeper = a->getActorKeeper();
+	if (keeper && keeper->mActors)
+		for (int i = 0; i < keeper->getActorNum(); i++)
+			if (MActor* m = keeper->getMActor(i))
+				done |= hideJointOf(m->getModel(), name, hidden);
+	if (!done)
+		done = hideJointOf(partsModel(o), name, hidden);
+	return done;
+}
+
+extern "C" const char* modg_parts_worn_name(SmsObject o, int index)
+{
+	TBaseNPC* n = npcOf(o);
+	if (!n || index < 0 || index >= 12)
+		return 0;
+	const TNpcInitInfo* info = SMSGetNpcInitData(n->getActorType() - 0x4000001);
+	if (!info || !info->unk4[index] || !info->unk4[index]->unk8[0])
+		return 0;
+	// only a part this one wears (or one left off by a mod)
+	bool worn = n->unk168 && (n->unk168->unk0[0][index] || n->unk168->unk0[1][index]);
+	for (int i = 0; i < s_leftOffCount && !worn; i++)
+		worn = s_leftOff[i].npc == n && s_leftOff[i].index == index;
+	return worn ? info->unk4[index]->unk8[0] : 0;
+}
+
+extern "C" int modg_parts_hide_worn(SmsObject o, int index, int hidden)
+{
+	TBaseNPC* n = npcOf(o);
+	if (!n || !n->unk168 || index < 0 || index >= 12)
+		return 0;
+	TNpcParts* parts = n->unk168;
+	int done         = 0;
+	for (int lod = 0; lod < 2; lod++) {
+		if (hidden) {
+			TSharedParts* part = parts->unk0[lod][index];
+			if (!part)
+				continue;
+			if (s_leftOffCount >= kMostLeftOff)
+				return done;
+			LeftOff& l = s_leftOff[s_leftOffCount++];
+			l.npc      = n;
+			l.index    = index;
+			l.lod      = lod;
+			l.part     = part;
+			parts->unk0[lod][index] = 0;
+			done = 1;
+		} else {
+			for (int i = 0; i < s_leftOffCount; i++) {
+				LeftOff& l = s_leftOff[i];
+				if (l.npc != n || l.index != index || l.lod != lod)
+					continue;
+				if (!parts->unk0[lod][index])
+					parts->unk0[lod][index] = l.part;
+				s_leftOff[i] = s_leftOff[--s_leftOffCount];
+				done = 1;
+				break;
+			}
+		}
+	}
+	return done;
+}
+
+// The stage's models and characters went with it: what was hidden of them is forgotten (the callbacks
+// stay on model data still in use, doing nothing more than calling the game's own)
+// ------------------------------------------------------------------ actors' animations held still (api->parts' freeze_anim)
+
+// An actor's models' animations stopped where they are: each tick, after the stage moved and before it is posed,
+// every animation of its models (skeletal, morph, colour, texture: each J3DFrameCtrl) is set back to the frame it
+// had when it was held, so it stands as still as a picture whatever its own code plays.
+namespace {
+struct Held {
+	TLiveActor* actor;
+	MActor* models[8];
+	f32 frames[8][7];
+	int modelCount;
+};
+const int kMostHeld = 64;
+Held s_held[kMostHeld];
+int s_heldCount;
+
+// one of its animations, only while it plays one of that kind: with none, MActor hands back a shared
+// stand-in that must not be written (setting its frame crashed the game, Allebale's logs)
+J3DFrameCtrl* heldCtrl(MActor* m, int type)
+{
+	if (!m || m->getCurAnmIdx(type) < 0)
+		return 0;
+	J3DFrameCtrl* c = m->getFrameCtrl(type);
+	// a real one lives in the game's memory (MEM1); the stand-in is a static in the program itself,
+	// handed back even with an animation index set (Allebale's second log), and is never written
+	uintptr_t at = (uintptr_t)c;
+	return at >= 0x80000000u && at < 0x84000000u ? c : 0;
+}
+
+void heldModels(TLiveActor* a, Held& h)
+{
+	h.modelCount = 0;
+	TMActorKeeper* keeper = a->getActorKeeper();
+	if (keeper && keeper->mActors)
+		for (int i = 0; i < keeper->getActorNum() && h.modelCount < 8; i++)
+			if (MActor* m = keeper->getMActor(i))
+				h.models[h.modelCount++] = m;
+	if (a->getMActor() && h.modelCount < 8) {
+		bool seen = false;
+		for (int i = 0; i < h.modelCount; i++)
+			seen = seen || h.models[i] == a->getMActor();
+		if (!seen)
+			h.models[h.modelCount++] = a->getMActor();
+	}
+	for (int i = 0; i < h.modelCount; i++)
+		for (int t = 0; t < 7; t++) {
+			J3DFrameCtrl* c = heldCtrl(h.models[i], t);
+			h.frames[i][t] = c ? c->getFrame() : 0.0f;
+		}
+}
+} // namespace
+
+extern "C" int modg_parts_freeze_anim(SmsObject o, int frozen)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	for (int i = 0; i < s_heldCount; i++)
+		if (s_held[i].actor == a) {
+			if (!frozen)
+				s_held[i] = s_held[--s_heldCount];
+			return 1;
+		}
+	if (!frozen)
+		return 1;
+	if (s_heldCount >= kMostHeld)
+		return 0;
+	Held& h = s_held[s_heldCount];
+	h.actor = a;
+	heldModels(a, h);
+	if (!h.modelCount)
+		return 0;
+	s_heldCount++;
+	return 1;
+}
+
+void PortHeldAnimTick()
+{
+	for (int i = 0; i < s_heldCount; i++) {
+		Held& h = s_held[i];
+		for (int m = 0; m < h.modelCount; m++)
+			for (int t = 0; t < 7; t++)
+				if (J3DFrameCtrl* c = heldCtrl(h.models[m], t))
+					c->setFrame(h.frames[m][t]);
+	}
+}
+
+// a picture of the HUD's shown as a mod's (api->parts' hud_picture): ext/core/game/port_hud.cpp
+extern "C" int modg_parts_hud_picture(const char* pane, const uint8_t* rgba, int w, int h)
+{
+	return port_hud_picture(pane, rgba, w, h);
+}
+
+extern "C" void modg_parts_forget(void)
+{
+	s_hiddenJointCount = 0;
+	s_leftOffCount     = 0;
+	s_heldCount        = 0;
+}
+
 // ------------------------------------------------------------------ actors' models scaled (actor->set_model_scale)
 
 namespace {
@@ -655,7 +1248,7 @@ struct Scaled {
 	TLiveActor* actor;
 	f32 scale;
 };
-const int kMostScaled = 16;
+const int kMostScaled = 128; // (16 was too few: a level with its elves, Santa and reindeer hidden had some shown again)
 Scaled s_scaled[kMostScaled];
 int s_scaledCount; // in use, the slots below it
 } // namespace
@@ -798,6 +1391,7 @@ void PortModelsTick(); // modapi_models.cpp
 void PortWorldTick()
 {
 	PortModelsTick(); // what mods draw is asked for again each tick
+	PortHeldAnimTick(); // actors' animations held still (api->parts' freeze_anim): back to their held frames
 	// a drop a mod draws itself never lies on the ground or runs down a wall as water (the game would
 	// draw its wet patch): told to mods as landed there (if no landing told them yet), and gone
 	TModelWaterManager* w = gpModelWaterManager;
@@ -836,6 +1430,16 @@ extern "C" int modg_play_clip(const int16_t* pcm, int frames, int rate, float vo
 	memcpy(s_copies[i], pcm, (size_t)frames * sizeof(short));
 	port_clip_play(s_copies[i], frames, rate, volume > 0.0f ? volume : 0.0f);
 	return 1;
+}
+
+// ------------------------------------------------------------------ audio->play_music
+
+extern "C" int port_music_play(const short* lr, int frames, int rate, int loopFrom, float gain);
+extern "C" int modg_play_music(const int16_t* lr, int frames, int rate, int loop_from, float volume)
+{
+	if (lr && (frames <= 1 || rate < 8000 || rate > 96000 || frames > rate * 600))
+		return 0;
+	return port_music_play(lr, lr ? frames : 0, rate, loop_from, volume);
 }
 
 // ------------------------------------------------------------------ API 1.8: goop-like tools

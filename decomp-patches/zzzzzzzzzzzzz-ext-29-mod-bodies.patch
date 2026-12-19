@@ -1,0 +1,24 @@
+Reason: the mod API's bodies (api->bodies, ext/modapi/game/modapi_bodies.cpp): a mod's own solid shapes go into the moving collision each frame, right after TMap::perform empties it, before Mario and the rest look at the ground. Without mods, nothing changes.
+
+--- a/src/Map/Map.cpp
++++ b/src/Map/Map.cpp
+@@ -516,11 +516,19 @@
+ 
+ void TMap::changeModel(s16 param_1) const { mWarp->changeModel(param_1); }
+ 
++#ifdef TARGET_PC
++// the mod API's bodies (ext/modapi/game/modapi_bodies.cpp, api->bodies)
++extern "C" void port_mod_bodies_frame(void);
++#endif
++
+ void TMap::perform(u32 cue, JDrama::TGraphics* graphics)
+ {
+ 	if (cue & CUE_MOVE) {
+ 		update();
+ 		mCollisionData->initMoveCollision();
++#ifdef TARGET_PC
++		port_mod_bodies_frame(); // mods' solid shapes into the move lists again
++#endif
+ 		mWarp->watchToWarp();
+ 	}
+ 

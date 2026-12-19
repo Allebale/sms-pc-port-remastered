@@ -278,6 +278,8 @@ typedef struct PortExtension {
 	// gun angle: negative up), whatever his stance. A first-person camera's
 	// aim, so he can spray where it looks while walking sideways.
 	int (*playerAim)(void* mario, short* yaw, short* tilt);
+	// Mario drawn laid along the ground under him (as in the game's slides): 1 for this Mario
+	int (*playerGroundTilt)(void* mario);
 	// Parts of a TMario to leave out while the rest of him is drawn
 	// (PORT_PLAYER_PART_*, ORed; 0 none): a first-person camera, where the
 	// player sees his body looking down.
@@ -310,6 +312,25 @@ typedef struct PortExtension {
 	// bank's single-byte letters, no escapes), or null for the game's own.
 	// The first that names one wins.
 	const char* (*episodeName)(int shineStage, int episode);
+	// The save file's flags are about to be written to the memory card or
+	// kept as its last save (TFlagManager::save, saveSuccess: `begin` 1),
+	// or that is done (0): an extension that put flags of its own in their
+	// place (ext/levels: a custom level's Shines) puts the file's back for it.
+	void (*flagsSaving)(int begin);
+	// The name the title card and the pause menu give `area` (stagename.bmg's
+	// is its world's), or null for the game's. The first that names one wins.
+	const char* (*stageName)(int area);
+	// An area an extension has made its own (ext/levels: the custom levels' slot): how many episodes
+	// it has (1..8), which gives it an episode select as the worlds have one when it is entered
+	// without one chosen (TMarDirector::moveStage), or 0 if it isn't one (the first non-zero wins).
+	// Its episodes' names (the select, the title card and the pause menu; null none) and whether
+	// each one's Shine is collected (the select offers an episode once the one before is).
+	int (*areaEpisodes)(int area);
+	const char* (*areaEpisodeName)(int area, int episode);
+	int (*areaEpisodeGot)(int area, int episode);
+	// The world whose music an area an extension has made its own plays (its area number, the
+	// episode kept), or -1 for the area's own (the first one not -1 wins).
+	int (*areaMusic)(int area);
 } PortExtension;
 
 // shineTouch's answers
@@ -405,10 +426,12 @@ void port_ext_item_taken(void* item, void* taker);
 int port_ext_allow_save_states(const char** reason);
 int port_ext_hide_player_model(void* mario);
 int port_ext_player_aim(void* mario, short* yaw, short* tilt);
+int port_ext_player_ground_tilt(void* mario);
 // hiddenPlayerParts: his head (the head joint, and the face, hair and cap hung
 // from it); FLUDD (not drawn; it still sprays)
 #define PORT_PLAYER_PART_HEAD  1u
 #define PORT_PLAYER_PART_FLUDD 2u
+#define PORT_PLAYER_PART_CAP   4u // his cap, or the hair drawn without it, in every view (ext/modapi: hidePlayerModel)
 unsigned port_ext_hidden_player_parts(void* mario);
 void port_ext_pad_read(void* status);
 int port_ext_demo_camera(const char* name, const float* pos, int frames, float angle, int option, int hasCallback,
@@ -444,6 +467,12 @@ const char* port_ext_shine_model(void* shine, void* keeper, int collected);
 void port_ext_yoshi_egg(int kind, void* egg, int* present);
 void port_ext_episode_shine(int shineStage, int episode, int* shine);
 const char* port_ext_episode_name(int shineStage, int episode);
+void port_ext_flags_saving(int begin);
+const char* port_ext_stage_name(int area);
+int port_ext_area_episodes(int area);
+const char* port_ext_area_episode_name(int area, int episode);
+int port_ext_area_episode_got(int area, int episode);
+int port_ext_area_music(int area);
 // 1 while an extension keeps the chosen file from starting (fileStarting).
 int port_ext_file_starting(void);
 // Each step of the file select: the file whose menu takes the player's choice
@@ -468,6 +497,12 @@ int port_ext_flag_change(unsigned flag, int old, int* value);
 int port_ext_sound(unsigned* id, const float* pos, int system);
 int port_ext_music(unsigned* id, int start);
 void port_ext_talk(int what, void* npc, unsigned* message, unsigned flags);
+// The text the talk balloon shows for this message in place of its own (an extension's, given while it
+// hears PORT_TALK_MESSAGE; wrapped to the balloon's lines), or null (port_ext.cpp).
+void port_ext_set_talk_text(const char* text);
+const char* port_ext_talk_text(void);
+// The talk balloon set up with that text as a talk starts (decomp-patches' Talk2D2.cpp).
+void port_talk_show_given_text(void);
 void port_ext_demo_camera_end(const char* name, void* actor, int forced);
 void port_ext_game_saved(int slot);
 void port_ext_timer(int what, int time);
@@ -550,6 +585,10 @@ int port_hud_drawing_rest(void);
 // TGCConsole2::perform's draw pass is about to draw the HUD (`after` 0), or
 // has (`after` 1): the game's patch calls it, `console` the TGCConsole2.
 void port_hud_draw(void* console, int after);
+// A picture of the HUD's (the layout's pane named `name`, such as "c_ic", the coin counter's coin) shown
+// as `rgba` (RGBA8, w x h, powers of two from 4 to 256, rows from the top; copied) from its next draw;
+// rgba NULL: the game's own again from the next stage's HUD. 1 done (ext/core/game/port_hud.cpp).
+int port_hud_picture(const char* name, const unsigned char* rgba, int w, int h);
 
 #ifdef __cplusplus
 }
