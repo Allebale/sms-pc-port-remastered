@@ -29,12 +29,29 @@
 #else
 #include <unistd.h>
 #endif
+// port_compat.h makes nullptr a plain 0 and takes the EOF macro away in game code (C++03). libc++
+// (macOS) uses both in these headers, so its own meanings are put back while they are read: nullptr
+// its __nullptr, EOF the C library's -1. libstdc++ (Linux, Windows) needs neither.
+#if defined(_LIBCPP_VERSION) && __cplusplus < 201103L
+#define PORT_LEVELS_LIBCXX_MACROS 1
+#pragma push_macro("nullptr")
+#pragma push_macro("EOF")
+#undef nullptr
+#define nullptr __nullptr
+#undef EOF
+#define EOF (-1)
+#endif
 #include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
 
 #include "port_host_alloc.h"
+#ifdef PORT_LEVELS_LIBCXX_MACROS
+#pragma pop_macro("EOF")
+#pragma pop_macro("nullptr")
+#undef PORT_LEVELS_LIBCXX_MACROS
+#endif
 
 // Kept in malloc's memory, not the stage's JKR heap: these outlive stages (port_host_alloc.h).
 typedef PortHostString Str;

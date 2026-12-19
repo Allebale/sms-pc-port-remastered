@@ -909,7 +909,14 @@ extern "C" SmsObject modg_parts_player_part(int which)
 
 // Yoshi's body colours, one a fruit (TYoshi's bodyColor, which he moves towards each frame): all four
 // the mod's colour, or the game's own back
+// The decomp exports it as the plain symbol "bodyColor" (modhook-02-retail-table-exports.patch); a C
+// name would be "_bodyColor" on 32-bit Windows, so it is named by that symbol. On macOS the export is
+// "_bodyColor" (modhook-zz-macos-data-exports.patch), which is the C name there.
+#if defined(__APPLE__)
 extern "C" GXColor bodyColor[4];
+#else
+extern GXColor bodyColor[4] __asm__("bodyColor");
+#endif
 extern "C" int modg_parts_yoshi_color(SmsColor color)
 {
 	static GXColor s_own[4];

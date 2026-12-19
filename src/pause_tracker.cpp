@@ -537,6 +537,8 @@ void HudSpecialShinesDraw(J2DOrthoGraph& graph, J2DPane* const* row, int count, 
 	if (!artReady())
 		return;
 	const int total = port_levels_special_total();
+	if (total <= 0)
+		return; // no custom level's Shine got with this file: no row (the pause menu as before)
 	static bool s_logged;
 	if (!s_logged) {
 		s_logged = true;
