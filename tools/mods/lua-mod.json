@@ -1,8 +1,8 @@
 {
-  "name": "lua mod v1.8.0 (sms-mod-sdk)",
-  "page": "https://github.com/chasem-dev/sms-mod-sdk/releases/tag/v1.8.0",
-  "url": "https://github.com/chasem-dev/sms-mod-sdk/releases/download/v1.8.0/sms-lua-mod-1.8.0.zip",
-  "file": "sms-lua-mod-1.8.0.zip",
-  "md5": "b6f2da694115e3a95636ce5ffe8b1d7a",
-  "size": 1373948
+  "name": "lua mod v1.9.0 (sms-mod-sdk)",
+  "page": "https://github.com/chasem-dev/sms-mod-sdk/releases/tag/v1.9.0",
+  "url": "https://github.com/chasem-dev/sms-mod-sdk/releases/download/v1.9.0/sms-lua-mod-1.9.0.zip",
+  "file": "sms-lua-mod-1.9.0.zip",
+  "md5": "f16ea748ce74d59be6ac37bbc2e97f6e",
+  "size": 1375223
 }
