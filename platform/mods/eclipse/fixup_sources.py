@@ -274,6 +274,23 @@ FRAME_RATE_FIXES = [
      "BSE reports the port's frame rate"),
 ]
 
+# Extensions hear of every stage about to load (port_ext_stage_loading,
+# decomp-patches/zzzzz-ext-24-stage-loading: the mod API's SMS_EV_STAGE_LOADING,
+# ext/levels entering a custom level, co-op), from TApplication::proc's
+# APP_STATE_GAMEPLAY. BetterSunshineEngine replaces proc with its own loop, so
+# in Eclipse none of them ever heard of one: a custom level was never entered
+# (its Shines went to the save file as regular ones) and Map Teleport never
+# started a level's own music. The loop's stage context asks them where proc
+# does, before the opening movie is decided; sIsAdditionalMovie still holds
+# whether the last pass was that movie.
+STAGE_LOADING_FIXES = [
+    ("src/application.cpp",
+     r"(BETTER_SMS_FOR_CALLBACK bool BetterAppContextDirectStage\(TApplication \*app\) \{\n)([ \t]*)(sIsAdditionalMovie = app->checkAdditionalMovie\(\);)",
+     r'extern "C" void port_ext_stage_loading(int afterMovie);\n\n\1\2port_ext_stage_loading(sIsAdditionalMovie ? 1 : 0);\n\2\3',
+     "extensions hear of the stage about to load"),
+]
+
+
 # The widescreen is the port's (widescreen setting): it widens the frame and
 # maps the game's 4:3 coordinates into it, with the area beside them visible.
 # BSE's own Aspect Ratio setting widened its menus' and overlays' projections
@@ -476,7 +493,25 @@ BSE_FIXES = TEXTURE_FIXES + CARD_IMAGE_FIXES + optional([RAWADDR_FIX]) + [RAWDAT
      r"(?m)^([ \t]*)(sPlayerDatas\[i\]\.mData\.push_back\(\{key, data\}\);\r?\n)([ \t]*\}\r?\n[ \t]*if \(sPlayerDatas\[i\]\.mPlayer == nullptr\) \{)",
      lambda m: m.group(1) + m.group(2) + m.group(1) + "return true;\n" + m.group(3),
      "a player's data keys share their one slot"),
-] + FRAME_RATE_FIXES + ASPECT_RATIO_FIXES + BSE_HUD_EDGE_FIXES
+    # In a custom level (ext/levels) Mario's wall tests pass flag 0x80 (decomp-patches ext-32), which
+    # leaves out the walls only Mario phases through (BG types 0x400 and 0x8400, the World editor's
+    # enemy walls): the game's own list test does (MapCheck.cpp). BSE's rounded-corner test, which
+    # Mario's tests reach in its place (checkWallsExotic), left them in, and its own Mario wall test
+    # (checkWallPlaneEnhanced) never passed the flag: Super Mario Eclipse stopped and shoved Mario
+    # at a custom level's enemy walls.
+    ("src/patches/collision/search.cpp", r"\n(\s*)if \(\(record->mIgnoreFlags & 8\)\) \{",
+     r"\n\1if ((record->mIgnoreFlags & 0x80) && (checkData->mType == 0x400 || checkData->mType == 0x8400)) {\n"
+     r"\1    continue;  // (port) a wall only Mario phases through, for Mario in a custom level\n\1}\n\n"
+     r"\1if ((record->mIgnoreFlags & 8)) {",
+     "Mario through a custom level's enemy walls"),
+    ("src/patches/collision/search.cpp",
+     r"record\.mIgnoreFlags = BetterSMS::isCollisionRepaired\(\) \? 1 : 0;",
+     r"record.mIgnoreFlags = (BetterSMS::isCollisionRepaired() ? 1 : 0) | (port_levels_in() ? 0x80 : 0);",
+     "Mario through a custom level's enemy walls"),
+    ("src/patches/collision/search.cpp", r"\n(static TBGCheckData \*checkWallPlaneEnhanced\()",
+     r'\nextern "C" int port_levels_in(void);  // (port) ext/levels: a custom level is being played\n\n\1',
+     "Mario through a custom level's enemy walls"),
+] + FRAME_RATE_FIXES + STAGE_LOADING_FIXES + ASPECT_RATIO_FIXES + BSE_HUD_EDGE_FIXES
 MOVESET_FIXES = optional(TEXTURE_FIXES + [RAWADDR_FIX]) + CARD_IMAGE_FIXES
 SHI_FIXES = BOOL_RET_FIXES + SHI_WORD_FIXES + SHI_GAME_TYPES + [
     # The SDK's OSMessage is a void *, as the port's OS keeps it; declared u32,

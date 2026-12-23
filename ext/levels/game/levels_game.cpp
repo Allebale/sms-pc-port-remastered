@@ -58,6 +58,7 @@ typedef PortHostString Str;
 typedef std::set<int, std::less<int>, PortHostAlloc<int> > IntSet;
 
 extern "C" int port_dvd_lay_file(const char* path, const char* host);
+extern "C" int sms_ach_store_eclipse(void); // (ext/achievements) this build is Super Mario Eclipse
 extern "C" int port_dvd_exists(const char* path);
 extern "C" const char* port_card_dir(void);
 extern "C" void port_log(const char* fmt, ...);
@@ -267,12 +268,19 @@ Str levelsDir()
 	return dir;
 }
 
+// A level's save is the save file's ("<id>-a.txt"), and in Super Mario Eclipse its own beside it
+// ("<id>-a.eclipse.txt"): Eclipse's save files are other games than Sunshine's on the same card.
+const char* saveTail()
+{
+	static char tail[24];
+	snprintf(tail, sizeof tail, "-%c%s.txt", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x',
+	         sms_ach_store_eclipse() ? ".eclipse" : "");
+	return tail;
+}
+
 Str savePath()
 {
-	const Str dir = levelsDir();
-	char file[8];
-	snprintf(file, sizeof file, "%c", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x');
-	return dir + "/" + s_level.id + "-" + file + ".txt";
+	return levelsDir() + "/" + s_level.id + saveTail();
 }
 
 void loadSave()
@@ -374,6 +382,8 @@ void flagsSaving(int begin)
 	if (!s_in)
 		return;
 	TFlagManager* fm = TFlagManager::getInstance();
+	if (begin)
+		port_log("[levels] saving in %s: the file's Shines saved, not the level's\n", s_level.name.c_str());
 	s_guard = true;
 	if (begin) {
 		for (unsigned f = kFirst; f < kLast; f++) {
@@ -393,7 +403,10 @@ void flagsSaving(int begin)
 // A Shine, blue coin or coin record got in the level: the level's, kept at once.
 int flagChange(unsigned flag, int old, int* value)
 {
-	(void)old;
+	// (a Shine's flags while a level is open logged, the Shine count too, Super Mario Eclipse's
+	// extended Shines (BetterSunshineEngine: 0x60040 on) as well, to see where each one goes)
+	if (s_open && !s_guard && ((flag >= kShines && flag < kShines + kShineCount) || flag == kShineTotal || (flag >= 0x60040 && flag < 0x60400)))
+		port_log("[levels] Shine flag %#x: %d to %d (%s)\n", flag, old, *value, s_in ? "the level's" : "not in the level: the file's");
 	if (!s_in || s_guard)
 		return 0;
 	if (flag == kShineTotal || flag == kBlueTotal)
@@ -420,6 +433,9 @@ void stageLoading(int area, int episode)
 	(void)area;
 	s_shineHere = false;
 	TGameSequence& cur = gpApplication.mCurrArea;
+	if (s_open)
+		port_log("[levels] stage loading: area %d episode %d (levels' area %d, %s)\n", (int)cur.unk0, (int)cur.unk1, s_area,
+		         cur.unk0 == s_area ? "the level" : "not the level");
 	if (s_open && s_area >= 0 && cur.unk0 == s_area) {
 		if (episode >= 0 && episode < s_level.episodes)
 			s_lastEpisode = episode;
@@ -735,8 +751,8 @@ extern "C" int port_levels_special_total(void)
 		return s_special;
 	s_special = 0;
 	const Str dir = levelsDir();
-	char tail[8];
-	snprintf(tail, sizeof tail, "-%c.txt", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x');
+	const Str tailStr = saveTail();
+	const char* tail  = tailStr.c_str();
 	if (DIR* d = opendir(dir.c_str())) {
 		while (dirent* e = readdir(d)) {
 			const Str n = e->d_name;
@@ -837,13 +853,11 @@ void copyText(char* to, size_t n, const Str& from)
 void savedCounts(const Str& id, int* shines, int* blues)
 {
 	*shines = *blues = 0;
-	char file[8];
-	snprintf(file, sizeof file, "%c", gpApplication.mSaveFile >= 0 && gpApplication.mSaveFile <= 2 ? 'a' + gpApplication.mSaveFile : 'x');
 	Str clean = id;
 	for (size_t i = 0; i < clean.size(); i++)
 		if (!isalnum((unsigned char)clean[i]) && clean[i] != '-' && clean[i] != '_')
 			clean[i] = '-';
-	FILE* f = fopen((levelsDir() + "/" + clean + "-" + file + ".txt").c_str(), "r");
+	FILE* f = fopen((levelsDir() + "/" + clean + saveTail()).c_str(), "r");
 	if (!f)
 		return;
 	char word[16];
