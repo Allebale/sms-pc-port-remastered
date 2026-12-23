@@ -11,6 +11,8 @@ extern const char* port_disc_root;
 extern int port_disc_explicit;
 // A whole disc file (malloc'd, caller frees), or NULL. After port_dvd_init.
 void* port_dvd_read_file(const char* path, size_t* size);
+// ...or, with `member`, that file of the archive at `path` (malloc'd, NULL if none).
+void* port_dvd_read_file_in(const char* path, const char* member, size_t* size);
 // Gives the window the game's memory-card icon (platform/misc/window_icon.cpp).
 void port_window_icon_init(void);
 // Names the game and its version in the window's title (platform/misc/window_title.cpp).

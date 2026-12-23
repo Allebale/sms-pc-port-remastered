@@ -7,8 +7,11 @@
 #include "mod_host.h"
 
 #include "sms_gx/gx_pc.h"
+// platform/dvd/dvd.cpp
+extern "C" void* port_dvd_read_file_in(const char* path, const char* member, size_t* size);
 
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <algorithm>
@@ -343,6 +346,24 @@ SmsImage apiImageLoad(SmsMod* mod, const char* path)
 	return id;
 }
 
+SmsImage apiImageFromDisc(SmsMod* mod, const char* file, const char* member)
+{
+	if (!mod || !file)
+		return 0;
+	const std::string path = std::string(*file == '/' ? "" : "/") + file;
+	size_t size = 0;
+	void* bti = port_dvd_read_file_in(path.c_str(), member, &size);
+	int w = 0, h = 0;
+	const SmsImage id = bti ? GXPC_ModImageFromBTI((const uint8_t*)bti, size, &w, &h) : 0;
+	free(bti);
+	if (!id) {
+		log(mod, SMS_LOG_WARN, "no disc texture %s %s", path.c_str(), member ? member : "");
+		return 0;
+	}
+	s_images[id] = ImageInfo{mod, w, h};
+	return id;
+}
+
 SmsImage apiImageCreate(SmsMod* mod, const uint8_t* rgba, int w, int h)
 {
 	if (!mod)
@@ -552,6 +573,7 @@ const SmsDrawApi g_drawApi = {
 	apiTriangle,        apiCircle,      apiCircleOutline, apiText,       apiTextWidth,    apiImageLoad,
 	apiImageCreate,     apiImageFree,   apiImageSize,    apiImage,       apiImageRegion,  apiClipPush,
 	apiClipPop,         apiWorldLine,   apiWorldBox,     apiWorldRing,   apiWorldText,    apiHudSlot,
+	apiImageFromDisc,
 };
 
 void drawBegin()

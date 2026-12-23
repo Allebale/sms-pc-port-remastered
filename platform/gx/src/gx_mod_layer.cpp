@@ -109,7 +109,9 @@ unsigned textureFor(uint32_t id) {
 }
 
 void initGl() {
-    s_prog = gx::compileInternalProgram(kVs, kFs);
+    // named as kVs places them: with the Vulkan renderer nothing a mod draws showed without them
+    static const char* const kAttribs[] = {"a_pos", "a_uv", "a_color", nullptr};
+    s_prog = gx::compileInternalProgram(kVs, kFs, kAttribs);
     s_uWindow = glGetUniformLocation(s_prog, "u_window");
     s_uTex = glGetUniformLocation(s_prog, "u_tex");
     glGenVertexArrays(1, &s_vao);
@@ -225,6 +227,37 @@ extern "C" uint32_t GXPC_ModImageLoad(const char* path, int* w, int* h) {
     if (w) *w = iw;
     if (h) *h = ih;
     return addImage(std::move(copy), iw, ih);
+}
+
+// A disc texture (BTI header, pixels and palette, big-endian) as a mod image.
+extern "C" uint32_t GXPC_ModImageFromBTI(const uint8_t* t, size_t size, int* w, int* h) {
+    if (!t || size < 0x20) return 0;
+    auto be16 = [&](size_t o) { return uint32_t(t[o]) << 8 | t[o + 1]; };
+    auto be32 = [&](size_t o) { return be16(o) << 16 | be16(o + 2); };
+    const uint32_t fmt = t[0], iw = be16(2), ih = be16(4), image = be32(0x1C);
+    // the GX formats a BTI holds: I4..RGBA8 (0-6), C4, C8, C14X2 (8-10), CMPR (14)
+    if (fmt > 14 || fmt == 7 || (fmt > 10 && fmt < 14) || !iw || !ih || iw > 1024 || ih > 1024) return 0;
+    const size_t bytes = gx::texLevelBytes(fmt, iw, ih);
+    if (image < 0x20 || image > size || !bytes || bytes > size - image) return 0;
+    const uint8_t* palette = nullptr;
+    std::vector<uint8_t> full;  // a short palette, padded with clear
+    if (fmt >= 8 && fmt <= 10) {
+        const uint32_t at = be32(0x0C), n = be16(0x0A) * 2;
+        // every index the format can hold must be inside the file
+        const uint32_t reach = fmt == 8 ? 32 : fmt == 9 ? 512 : 32768;
+        if (at < 0x20 || at > size || !n || n > size - at) return 0;
+        palette = t + at;
+        if (n < reach) {
+            full.assign(reach, 0);
+            memcpy(full.data(), palette, n);
+            palette = full.data();
+        }
+    }
+    std::vector<uint8_t> rgba(size_t(iw) * ih * 4);
+    gx::decodeTexture(t + image, fmt, iw, ih, palette, t[0x09], rgba.data());
+    if (w) *w = int(iw);
+    if (h) *h = int(ih);
+    return addImage(std::move(rgba), int(iw), int(ih));
 }
 
 extern "C" void GXPC_ModImageFree(uint32_t image) {
