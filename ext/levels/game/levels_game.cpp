@@ -9,6 +9,8 @@
 #include "port_ext.h"
 #include "sms_mod.h"
 
+extern "C" const char* port_language_code(void);
+
 #include <JSystem/JDrama/JDRNameRefGen.hpp>
 #include <System/Application.hpp>
 #include <System/FlagManager.hpp>
@@ -449,6 +451,17 @@ int areaEpisodes(int area)
 {
 	return s_open && area == s_area && s_level.episodes > 1 ? s_level.episodes : 0;
 }
+// how well a level.ini key's language fits the game's (lower case, without "-eclipse"): 2 the same, 1 the same
+// language ("pt" for "pt-br"), 0 not
+static int languageFit(const Str& code, const Str& lang)
+{
+	if (code.empty() || lang.empty())
+		return 0;
+	if (code == lang)
+		return 2;
+	return code.substr(0, code.find('-')) == lang.substr(0, lang.find('-')) ? 1 : 0;
+}
+
 const char* areaEpisodeName(int area, int episode)
 {
 	if (!areaEpisodes(area) || episode < 0 || episode >= s_level.episodes)
@@ -585,20 +598,47 @@ extern "C" int port_levels_open(const char* dir)
 	size_t cut = l.dir.find_last_of("/\\");
 	l.id = cut == Str::npos ? l.dir : l.dir.substr(cut + 1);
 	if (FILE* f = fopen((l.dir + "/level.ini").c_str(), "r")) {
-		char line[512];
+		// the game's language (settings.txt's), lower case, without Eclipse's "-eclipse": a name, description or
+		// episode name may be given in it too ("name.sv", "description.pt-br", "episode0.de"), the closest one kept
+		Str lang;
+		for (const char* c = port_language_code(); c && *c; c++)
+			lang += (char)tolower((unsigned char)*c);
+		if (lang.size() > 8 && lang.compare(lang.size() - 8, 8, "-eclipse") == 0)
+			lang.erase(lang.size() - 8);
+		int nameFit = 0, descriptionFit = 0, episodeFit[8] = {0};
+		char line[1024];
 		while (fgets(line, sizeof line, f)) {
 			Str s = line;
 			size_t eq = s.find('=');
 			if (eq == Str::npos || s[0] == '#' || s[0] == ';')
 				continue;
-			const Str k = trim(s.substr(0, eq)), v = trim(s.substr(eq + 1));
+			Str k = trim(s.substr(0, eq)), v = trim(s.substr(eq + 1));
+			// UTF-8 as the game's fonts have it (one byte a letter)
+			{
+				char shown[1024];
+				port_text_for_game(v.c_str(), shown, (int)sizeof shown);
+				v = shown;
+			}
+			const size_t dot = k.find('.');
+			if (dot != Str::npos) { // a text in a language
+				const Str base = k.substr(0, dot);
+				const int fit  = languageFit(k.substr(dot + 1), lang);
+				if (base == "name" && fit > nameFit)
+					l.name = v, nameFit = fit;
+				else if (base == "description" && fit > descriptionFit)
+					l.description = v, descriptionFit = fit;
+				else if (base.size() == 8 && base.compare(0, 7, "episode") == 0 && base[7] >= '0' && base[7] <= '7' &&
+				         fit > episodeFit[base[7] - '0'])
+					l.episodeName[base[7] - '0'] = v, episodeFit[base[7] - '0'] = fit;
+				continue;
+			}
 			if (k == "id" && !v.empty())
 				l.id = v;
-			else if (k == "name")
+			else if (k == "name" && !nameFit)
 				l.name = v;
 			else if (k == "author")
 				l.author = v;
-			else if (k == "description")
+			else if (k == "description" && !descriptionFit)
 				l.description = v;
 			else if (k == "shines")
 				l.shines = atoi(v.c_str());
@@ -622,7 +662,7 @@ extern "C" int port_levels_open(const char* dir)
 				l.episodes = atoi(v.c_str()) < 0 ? 0 : atoi(v.c_str()) > 8 ? 8 : atoi(v.c_str());
 			else if (k.size() >= 8 && k.compare(0, 7, "episode") == 0 && k[7] >= '0' && k[7] <= '7') {
 				const int e = k[7] - '0';
-				if (k.size() == 8)
+				if (k.size() == 8 && !episodeFit[e])
 					l.episodeName[e] = v;
 				else if (k.compare(8, Str::npos, "_shine") == 0)
 					l.episodeShine[e] = atoi(v.c_str());
