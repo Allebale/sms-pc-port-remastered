@@ -1091,6 +1091,19 @@ int apiSetModelScale(SmsObject actor, float scale)
 	return modg_actor_set_model_scale(actor, scale);
 }
 
+extern "C" const char* port_language_code(void);
+// game->language: the language the game's text is in (settings.txt's `language`), lower case
+const char* apiLanguage(void)
+{
+	static char code[32];
+	const char* c = port_language_code();
+	size_t i      = 0;
+	for (; c && c[i] && i < sizeof code - 1; i++)
+		code[i] = (char)(c[i] >= 'A' && c[i] <= 'Z' ? c[i] + 32 : c[i]);
+	code[i] = 0;
+	return i ? code : "en";
+}
+
 const SmsGameApi s_game = {
 	sizeof(SmsGameApi), apiState,        modg_flag_get,       modg_flag_set,         apiCoins,
 	apiLives,           apiShines,       apiBlueCoins,        apiHasShine,           modg_warp,
@@ -1098,7 +1111,7 @@ const SmsGameApi s_game = {
 	modg_cube_count,    apiInCube,       apiObjectCount,      apiObjectInfo,         apiGround,
 	modg_object_type,   modg_object_health, apiSetHudHidden,     apiHudHidden,
 	modg_object_set_color, modg_object_set_tint, modg_particle, modg_ray, modg_splash, modg_clean_goop, modg_wall_at, apiSetViewDistance,
-	modg_out_of_walls,  modg_object_particle, modg_fludd_says,
+	modg_out_of_walls,  modg_object_particle, modg_fludd_says, apiLanguage,
 };
 
 int apiPlayerGet(SmsPlayer* out)

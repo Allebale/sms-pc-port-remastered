@@ -134,8 +134,102 @@ void segment(float x0, float y0, float x1, float y1, float t, SmsColor c)
 // textured quad a character. Its strokes are a font pixel wide, which drawn as
 // quads at a fraction of a window pixel would come and go; sampled from the
 // atlas they stay, smoothed.
-const int kSuper = 6, kCellW = 10, kCellH = 14, kPad = 2, kCols = 16, kRows = 6;
+// Text is UTF-8: the letters of the languages the game is translated into
+// (French, German, Spanish, Italian, Polish, Portuguese, Swedish: a letter of
+// stb_easy_font's with an accent, ring, cedilla, ogonek or stroke drawn on),
+// and a few signs as their plain ones (curly quotes, dashes, the ellipsis,
+// guillemets, sharp s as ss). Anything else shows as '?'.
+const int kSuper = 6, kCellW = 10, kCellH = 18, kPad = 2, kGlyphTop = 6, kCols = 16;
 SmsImage s_font = 0;
+
+enum Mark { kNone, kAcute, kGrave, kCirc, kUml, kRing, kTilde, kCedil, kOgonek, kStroke, kDot, kInvert };
+struct Extra {
+	uint32_t cp;
+	char base;
+	unsigned char mark;
+};
+const Extra kExtras[] = {
+    {0xC0, 'A', kGrave},  {0xC1, 'A', kAcute},  {0xC2, 'A', kCirc},   {0xC3, 'A', kTilde},  {0xC4, 'A', kUml},
+    {0xC5, 'A', kRing},   {0xC7, 'C', kCedil},  {0xC8, 'E', kGrave},  {0xC9, 'E', kAcute},  {0xCA, 'E', kCirc},
+    {0xCB, 'E', kUml},    {0xCC, 'I', kGrave},  {0xCD, 'I', kAcute},  {0xCE, 'I', kCirc},   {0xCF, 'I', kUml},
+    {0xD1, 'N', kTilde},  {0xD2, 'O', kGrave},  {0xD3, 'O', kAcute},  {0xD4, 'O', kCirc},   {0xD5, 'O', kTilde},
+    {0xD6, 'O', kUml},    {0xD9, 'U', kGrave},  {0xDA, 'U', kAcute},  {0xDB, 'U', kCirc},   {0xDC, 'U', kUml},
+    {0xDD, 'Y', kAcute},  {0xE0, 'a', kGrave},  {0xE1, 'a', kAcute},  {0xE2, 'a', kCirc},   {0xE3, 'a', kTilde},
+    {0xE4, 'a', kUml},    {0xE5, 'a', kRing},   {0xE7, 'c', kCedil},  {0xE8, 'e', kGrave},  {0xE9, 'e', kAcute},
+    {0xEA, 'e', kCirc},   {0xEB, 'e', kUml},    {0xEC, 'i', kGrave},  {0xED, 'i', kAcute},  {0xEE, 'i', kCirc},
+    {0xEF, 'i', kUml},    {0xF1, 'n', kTilde},  {0xF2, 'o', kGrave},  {0xF3, 'o', kAcute},  {0xF4, 'o', kCirc},
+    {0xF5, 'o', kTilde},  {0xF6, 'o', kUml},    {0xF9, 'u', kGrave},  {0xFA, 'u', kAcute},  {0xFB, 'u', kCirc},
+    {0xFC, 'u', kUml},    {0xFD, 'y', kAcute},  {0xFF, 'y', kUml},    {0x104, 'A', kOgonek}, {0x105, 'a', kOgonek},
+    {0x106, 'C', kAcute}, {0x107, 'c', kAcute}, {0x118, 'E', kOgonek}, {0x119, 'e', kOgonek}, {0x141, 'L', kStroke},
+    {0x142, 'l', kStroke}, {0x143, 'N', kAcute}, {0x144, 'n', kAcute}, {0x15A, 'S', kAcute}, {0x15B, 's', kAcute},
+    {0x179, 'Z', kAcute}, {0x17A, 'z', kAcute}, {0x17B, 'Z', kDot},   {0x17C, 'z', kDot},   {0xA1, '!', kInvert},
+    {0xBF, '?', kInvert}, {0xD8, 'O', kStroke}, {0xF8, 'o', kStroke}};
+const int kExtraCount = (int)(sizeof kExtras / sizeof kExtras[0]);
+const int kRows       = (95 + kExtraCount + kCols - 1) / kCols;
+
+// A character's cell: 0..94 stb_easy_font's (from ' '), then kExtras'; -1 none
+int cellOf(uint32_t cp)
+{
+	if (cp >= 32 && cp < 127)
+		return (int)cp - 32;
+	for (int i = 0; i < kExtraCount; i++)
+		if (kExtras[i].cp == cp)
+			return 95 + i;
+	return -1;
+}
+
+// The next character of UTF-8 text (a byte that is not UTF-8: itself, as Latin-1)
+uint32_t nextChar(const char*& t)
+{
+	const unsigned char* u = (const unsigned char*)t;
+	uint32_t cp = u[0];
+	int n       = 0;
+	if (cp >= 0xF0 && cp < 0xF8)
+		cp &= 7, n = 3;
+	else if (cp >= 0xE0)
+		cp &= 15, n = 2;
+	else if (cp >= 0xC0)
+		cp &= 31, n = 1;
+	for (int i = 1; i <= n; i++)
+		if ((u[i] & 0xC0) != 0x80) {
+			t++;
+			return u[0];
+		}
+	for (int i = 1; i <= n; i++)
+		cp = cp << 6 | (u[i] & 63);
+	t += n + 1;
+	return cp;
+}
+
+// The cells a character is drawn as (up to 3: ss, oe, ...), returned how many
+int cellsOf(uint32_t cp, int out[3])
+{
+	const char* plain = nullptr;
+	switch (cp) {
+	case 0xA0: plain = " "; break;
+	case 0xDF: plain = "ss"; break;
+	case 0x1E9E: plain = "SS"; break;
+	case 0x152: plain = "OE"; break;
+	case 0x153: plain = "oe"; break;
+	case 0xC6: plain = "AE"; break;
+	case 0xE6: plain = "ae"; break;
+	case 0x2018: case 0x2019: case 0x201A: case 0xB4: plain = "'"; break;
+	case 0x201C: case 0x201D: case 0x201E: case 0xAB: case 0xBB: plain = "\""; break;
+	case 0x2013: case 0x2014: case 0x2212: plain = "-"; break;
+	case 0x2026: plain = "..."; break;
+	case 0xBA: plain = "o"; break;
+	case 0xAA: plain = "a"; break;
+	}
+	if (plain) {
+		int n = 0;
+		for (; plain[n] && n < 3; n++)
+			out[n] = plain[n] - 32;
+		return n;
+	}
+	const int c = cellOf(cp);
+	out[0]      = c >= 0 ? c : '?' - 32;
+	return 1;
+}
 
 bool fontReady()
 {
@@ -144,40 +238,101 @@ bool fontReady()
 	const int cw = kCellW * kSuper, chh = kCellH * kSuper, w = cw * kCols, h = chh * kRows;
 	std::vector<uint8_t> px(size_t(w) * h * 4, 0);
 	std::vector<char> buf(4096);
-	for (int c = 32; c < 127; c++) {
-		const int cell = c - 32, ox = (cell % kCols) * cw, oy = (cell / kCols) * chh;
-		char text[2] = {(char)c, 0};
-		const int quads = stb_easy_font_print((float)kPad, (float)kPad, text, nullptr, buf.data(), (int)buf.size());
-		struct V {
-			float x, y, z;
-			unsigned char c[4];
-		};
-		const V* v = (const V*)buf.data();
+	struct V {
+		float x, y, z;
+		unsigned char c[4];
+	};
+	// a glyph's strokes, in font pixels from the cell's top left
+	struct Box {
+		float x0, y0, x1, y1;
+	};
+	auto strokes = [&](char ch) {
+		std::vector<Box> out;
+		char text[2]    = {ch, 0};
+		const int quads = stb_easy_font_print((float)kPad, (float)kGlyphTop, text, nullptr, buf.data(), (int)buf.size());
+		const V* v      = (const V*)buf.data();
 		for (int q = 0; q < quads; q++) {
-			const V* k   = v + q * 4;
-			float x0 = k[0].x, y0 = k[0].y, x1 = k[0].x, y1 = k[0].y;
-			for (int i = 1; i < 4; i++) {
-				x0 = std::min(x0, k[i].x);
-				x1 = std::max(x1, k[i].x);
-				y0 = std::min(y0, k[i].y);
-				y1 = std::max(y1, k[i].y);
+			const V* k = v + q * 4;
+			Box b      = {k[0].x, k[0].y, k[0].x, k[0].y};
+			for (int i = 1; i < 4; i++)
+				b.x0 = std::min(b.x0, k[i].x), b.x1 = std::max(b.x1, k[i].x), b.y0 = std::min(b.y0, k[i].y),
+				b.y1 = std::max(b.y1, k[i].y);
+			out.push_back(b);
+		}
+		return out;
+	};
+	auto fill = [&](int cell, const Box& b) {
+		const int ox = (cell % kCols) * cw, oy = (cell / kCols) * chh;
+		// a little bolder than a font pixel, to stay legible small
+		const int e = kSuper / 6;
+		for (int y = std::max(0, (int)(b.y0 * kSuper) - e); y < (int)(b.y1 * kSuper) + e && y < chh; y++)
+			for (int x = std::max(0, (int)(b.x0 * kSuper) - e); x < (int)(b.x1 * kSuper) + e && x < cw; x++) {
+				uint8_t* p = &px[(size_t(oy + y) * w + ox + x) * 4];
+				p[0] = p[1] = p[2] = p[3] = 255;
 			}
-			// a little bolder than a font pixel, to stay legible small
-			const int b = kSuper / 6;
-			for (int y = std::max(0, (int)(y0 * kSuper) - b); y < (int)(y1 * kSuper) + b && y < chh; y++)
-				for (int x = std::max(0, (int)(x0 * kSuper) - b); x < (int)(x1 * kSuper) + b && x < cw; x++) {
-					uint8_t* p = &px[(size_t(oy + y) * w + ox + x) * 4];
-					p[0] = p[1] = p[2] = p[3] = 255;
-				}
+	};
+	for (int c = 32; c < 127; c++)
+		for (const Box& b : strokes((char)c))
+			fill(c - 32, b);
+	// the lower case letters' top (x's), and the capitals' (X's)
+	float lowTop = 1e9f, capTop = 1e9f;
+	for (const Box& b : strokes('x'))
+		lowTop = std::min(lowTop, b.y0);
+	for (const Box& b : strokes('X'))
+		capTop = std::min(capTop, b.y0);
+	for (int i = 0; i < kExtraCount; i++) {
+		const Extra& x = kExtras[i];
+		const int cell = 95 + i;
+		std::vector<Box> base = strokes(x.base);
+		float bx0 = 1e9f, bx1 = -1e9f, by0 = 1e9f, by1 = -1e9f;
+		for (const Box& b : base)
+			bx0 = std::min(bx0, b.x0), bx1 = std::max(bx1, b.x1), by0 = std::min(by0, b.y0), by1 = std::max(by1, b.y1);
+		const bool upper = x.base >= 'A' && x.base <= 'Z';
+		const float top  = upper ? capTop : lowTop; // where the mark sits over
+		for (const Box& b : base) {
+			if (x.mark == kInvert) { // upside down (the Spanish opening ! and ?)
+				fill(cell, Box{b.x0, by0 + by1 - b.y1, b.x1, by0 + by1 - b.y0});
+				continue;
+			}
+			if (x.base == 'i' && x.mark != kNone && b.y1 <= lowTop + 0.01f)
+				continue; // i's dot gives way to the mark
+			fill(cell, b);
+		}
+		const float cx = floorf((bx0 + bx1) * 0.5f), ty = top;
+		auto dot       = [&](float dx, float dy) { fill(cell, Box{cx + dx, ty + dy, cx + dx + 1, ty + dy + 1}); };
+		switch (x.mark) {
+		case kAcute: dot(0, -2), dot(1, -3); break;
+		case kGrave: dot(0, -2), dot(-1, -3); break;
+		case kCirc: dot(-1, -2), dot(0, -3), dot(1, -2); break;
+		case kUml: dot(-1, -2), dot(1, -2); break;
+		case kRing:
+			dot(-1, -3), dot(0, -4), dot(1, -3), dot(0, -2);
+			break;
+		case kTilde: dot(-1, -2), dot(0, -3), dot(1, -2), dot(2, -3); break;
+		case kDot: dot(0, -2); break;
+		case kCedil: fill(cell, Box{cx, by1, cx + 1, by1 + 1}), fill(cell, Box{cx - 1, by1 + 1, cx, by1 + 2}); break;
+		case kOgonek:
+			fill(cell, Box{bx1 - 2, by1, bx1 - 1, by1 + 1}), fill(cell, Box{bx1 - 1, by1 + 1, bx1, by1 + 2});
+			break;
+		case kStroke:
+			if (x.base == 'O' || x.base == 'o') // a slash through
+				fill(cell, Box{bx1 - 1, by0, bx1, by0 + 1}), fill(cell, Box{bx0, by1 - 1, bx0 + 1, by1});
+			else { // across the stem
+				const float sx = x.base == 'l' ? cx : bx0, my = floorf((by0 + by1) * 0.5f);
+				fill(cell, Box{sx - 1, my + 1, sx, my + 2}), fill(cell, Box{sx + 1, my - 1, sx + 2, my});
+			}
+			break;
 		}
 	}
 	s_font = GXPC_ModImageCreate(px.data(), w, h);
 	return s_font != 0;
 }
 
-float advance(unsigned char c) { return (float)(stb_easy_font_charinfo[c - 32].advance & 15) + stb_easy_font_spacing_val; }
-
-unsigned char glyph(char c) { return (unsigned char)c >= 32 && (unsigned char)c < 127 ? (unsigned char)c : '?'; }
+float advance(int cell)
+{
+	const int c = cell < 95 ? cell : kExtras[cell - 95].base - 32;
+	return (float)(stb_easy_font_charinfo[c].advance & 15) + stb_easy_font_spacing_val;
+}
 
 // One line or more, a line `size` high, from its top left.
 void textRun(float x, float y, float size, SmsColor c, const char* text)
@@ -187,26 +342,30 @@ void textRun(float x, float y, float size, SmsColor c, const char* text)
 	const float s = size / 12.0f;
 	float pen = x;
 	const float cu = 1.0f / kCols, cv = 1.0f / kRows;
-	for (const char* t = text; *t; t++) {
+	for (const char* t = text; *t;) {
 		if (*t == '\n') {
 			pen = x;
 			y += size;
+			t++;
 			continue;
 		}
-		const unsigned char g = glyph(*t);
-		if (g != ' ') {
-			const int cell = g - 32;
-			const float u0 = (cell % kCols) * cu, v0 = (cell / kCols) * cv;
-			const float qx = pen - kPad * s, qy = y - kPad * s, qw = kCellW * s, qh = kCellH * s;
-			batch(s_font).count += 6;
-			vertex(qx, qy, u0, v0, c);
-			vertex(qx + qw, qy, u0 + cu, v0, c);
-			vertex(qx + qw, qy + qh, u0 + cu, v0 + cv, c);
-			vertex(qx, qy, u0, v0, c);
-			vertex(qx + qw, qy + qh, u0 + cu, v0 + cv, c);
-			vertex(qx, qy + qh, u0, v0 + cv, c);
+		int cells[3];
+		const int n = cellsOf(nextChar(t), cells);
+		for (int i = 0; i < n; i++) {
+			const int cell = cells[i];
+			if (cell != 0) {
+				const float u0 = (cell % kCols) * cu, v0 = (cell / kCols) * cv;
+				const float qx = pen - kPad * s, qy = y - kGlyphTop * s, qw = kCellW * s, qh = kCellH * s;
+				batch(s_font).count += 6;
+				vertex(qx, qy, u0, v0, c);
+				vertex(qx + qw, qy, u0 + cu, v0, c);
+				vertex(qx + qw, qy + qh, u0 + cu, v0 + cv, c);
+				vertex(qx, qy, u0, v0, c);
+				vertex(qx + qw, qy + qh, u0 + cu, v0 + cv, c);
+				vertex(qx, qy + qh, u0, v0 + cv, c);
+			}
+			pen += advance(cell) * s;
 		}
-		pen += advance(g) * s;
 	}
 }
 
@@ -215,13 +374,17 @@ float textWidth(float size, const char* text)
 	if (!text)
 		return 0;
 	float line = 0, widest = 0;
-	for (const char* t = text; *t; t++) {
+	for (const char* t = text; *t;) {
 		if (*t == '\n') {
 			widest = std::max(widest, line);
 			line   = 0;
-		} else {
-			line += advance(glyph(*t));
+			t++;
+			continue;
 		}
+		int cells[3];
+		const int n = cellsOf(nextChar(t), cells);
+		for (int i = 0; i < n; i++)
+			line += advance(cells[i]);
 	}
 	return std::max(widest, line) * size / 12.0f;
 }
