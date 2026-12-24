@@ -6,7 +6,7 @@ A level made in SMS Launcher's World editor plays in a stage slot the disc leave
 
 | File | What it is |
 | --- | --- |
-| `level.ini` | `id`, `name`, `author`, `description`, `shines` and `blue_coins` (how many it has) as `key = value` lines; for a level with episodes, `episodes` (2 to 8: its first stages), and `episode0`, `episode1`... (each one's name) with `episode0_shine`... (the Shine that is its own, -1 none); `music`, the world whose music it plays (below); `no_fludd`, the stages (0 its first, comma separated) where Mario has no FLUDD |
+| `level.ini` | `id`, `name`, `author`, `description`, `shines` and `blue_coins` (how many it has) as `key = value` lines; for a level with episodes, `episodes` (2 to 8: its first stages), and `episode0`, `episode1`... (each one's name) with `episode0_shine`... (the Shine that is its own, -1 none); `music`, the world whose music it plays (below); `no_fludd`, the stages (0 its first, comma separated) where Mario has no FLUDD. The name, description and episode names may also be given in a language (`name.sv`, `description.pt-br`, `episode0.de`; UTF-8): the one in the game's language is shown (`pt` serves `pt-br`), else the plain one |
 | `stage0.szs` | the level: the slot's episode 0 |
 | `stage1.szs` ... | the levels its stage exits lead to: episodes 1, 2...; up to `stage19.szs` (the slot's table is grown to 20 episodes: scale10.szs... laid over like the rest) |
 
