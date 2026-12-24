@@ -1902,9 +1902,11 @@ extern "C" int modg_fludd_says(const char* text, float seconds)
 		return 0;
 	memset(s_fluddText, 0, sizeof s_fluddText);
 	size_t n = 0;
-	for (const char* q = text; *q && n < sizeof s_fluddText - 2; q++) {
+	static char given[0x400];
+	port_text_for_game(text, given, (int)sizeof given); // one byte a letter
+	for (const char* q = given; *q && n < sizeof s_fluddText - 2; q++) {
 		const unsigned char ch = (unsigned char)*q;
-		if (ch == '\n' || (ch >= 0x20 && ch < 0x7F && ch != '@' && ch != '#' && ch != '%' && ch != '$' && ch != '+'
+		if (ch == '\n' || (ch >= 0x20 && ch != 0x7F && ch != '@' && ch != '#' && ch != '%' && ch != '$' && ch != '+'
 		                    && ch != '<' && ch != '>')) // (the balloon colours a word after those)
 			s_fluddText[n++] = (char)ch;
 	}

@@ -493,6 +493,10 @@ void port_ext_talk(int what, void* npc, unsigned* message, unsigned flags);
 // The text the talk balloon shows for this message in place of its own (an extension's, given while it
 // hears PORT_TALK_MESSAGE; wrapped to the balloon's lines), or null (port_ext.cpp).
 void port_ext_set_talk_text(const char* text);
+// A mod's UTF-8 text as the game's fonts have it (one byte a letter, Windows-1252; Polish letters in the slots
+// the Polish pack draws them into, else without their marks; curly quotes, dashes and the ellipsis as plain
+// ones), up to size - 1 bytes; returns the length. A letter the fonts lack is '?'.
+int port_text_for_game(const char* utf8, char* out, int size);
 const char* port_ext_talk_text(void);
 // The talk balloon set up with that text as a talk starts (decomp-patches' Talk2D2.cpp).
 void port_talk_show_given_text(void);
