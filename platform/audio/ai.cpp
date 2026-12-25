@@ -54,6 +54,9 @@ extern "C" int GXPC_GetSpeed(void) __attribute__((weak));
 extern "C" void port_dtk_mix(s16* lr, size_t frames, u32 outRate);
 extern "C" void port_clip_mix(int16_t* lr, size_t frames, uint32_t outRate); // port_clips.cpp: the port's own clips
 extern "C" void port_music_mix(int16_t* lr, size_t frames, uint32_t outRate); // and a mod's music
+#ifdef _WIN32
+extern "C" int port_spatial_start(int rate); // spatial_win.cpp
+#endif
 
 namespace {
 
@@ -570,7 +573,15 @@ void init_output()
 		port_log("[audio] deterministic VI clock: AI DMA paced by retraces, no output device\n");
 		return;
 	}
-	g.sdl          = g.output && wantSdl && open_sdl();
+#ifdef _WIN32
+	// Windows' spatial sound (Atmos, Sonic, DTS) on for the device: the game's own four speakers to it
+	// (spatial_win.cpp), so the surround option's back pair is placed behind; else SDL
+	if (g.output && wantSdl && port_spatial_start((int)kRate)) {
+		g.chans = 4;
+		g.sdl   = true;
+	} else
+#endif
+		g.sdl = g.output && wantSdl && open_sdl();
 	if (!g.sdl) {
 		if (g.output)
 			port_log("[audio] no audio device: pacing AI DMA from the host clock\n");
@@ -638,6 +649,14 @@ void dma_block()
 }
 
 } // namespace
+
+// spatial_win.cpp's output: `frames` frames of front left, front right, back left, back right, as SDL's
+// callback gives them (g.chans is 4 then)
+extern "C" void port_audio_pull4(int16_t* out, int frames)
+{
+	if (frames > 0)
+		sdl_callback(NULL, (uint8_t*)out, frames * 8);
+}
 
 // The DSP mixer's back pair of a subframe whose front left it wrote at `outA` (NULL: silent), kept
 // for the DAC block that carries that DSP frame (dma_block)

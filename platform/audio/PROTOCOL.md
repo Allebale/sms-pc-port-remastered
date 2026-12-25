@@ -180,6 +180,7 @@ Retail used nothing else in the traced segment.
 Surround mode (output mode 2, from the in-game option menu) uses buses 8/9 and the auto mixer's dolby byte (front 0 to back 127).
 The port splits an auto-mixer voice by a sine law on that byte between buses 1/2 and 8/9 (as Dolphin's Zelda HLE does), and takes bus 8 as back left and buses 9 and 7 (0x0CA0, Dolphin's back right) as back right.
 That pair goes to the output's back speakers when SDL opens 4, 6 or 8 channels (`SMS_AUDIO_CHANNELS`, default 8; SDL gives what the device has), one block's worth with each DMA block (`port_audio_rear`), and is folded into the front at 0.7 on a stereo output.
+On Windows with spatial sound on for the device (Windows Sonic, Dolby Atmos, DTS), the output is four static spatial audio objects instead of SDL (`spatial_win.cpp`, ISpatialAudioClient; `SMS_AUDIO_SPATIAL=0` keeps SDL): such a device tells WASAPI it has two channels, so SDL could never hand it the back pair.
 The microcode's own matrix encoding into the stereo pair (for a Pro Logic II decoder) is **not reproduced**; an oracle run that selects surround in the options menu would show it.
 
 ## Wave data
