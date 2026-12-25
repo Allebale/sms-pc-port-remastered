@@ -600,10 +600,18 @@ void render_voice(int vi, int n)
 		// short footsteps leave an unusually prominent ringing tail).
 		double pan = (v.amPan >> 8) / 127.0, fx = v.amFx / 65536.0;
 		double gl = cos(pan * M_PI / 2), gr = sin(pan * M_PI / 2);
+		// Surround (the option menu's): the low byte is the voice's place front (0) to back (127); the
+		// microcode splits it by a sine law between the front pair and the back pair (bus 8 left, bus 9
+		// right), as Dolphin's Zelda HLE reads it. In stereo and mono JAudio leaves it 0: all front.
+		const double back = (v.amPan & 0x7F) / 127.0, gf = cos(back * M_PI / 2), gb = sin(back * M_PI / 2);
 		int32_t lc = (int32_t)(cur * gl), lt = (int32_t)(tgt * gl);
 		int32_t rc = (int32_t)(cur * gr), rt = (int32_t)(tgt * gr);
-		mix_slot(g.bus[1], src, n, lc, lt, 15);
-		mix_slot(g.bus[2], src, n, rc, rt, 15);
+		if (gb > 0.0) {
+			mix_slot(g.bus[8], src, n, (int32_t)(lc * gb), (int32_t)(lt * gb), 15);
+			mix_slot(g.bus[9], src, n, (int32_t)(rc * gb), (int32_t)(rt * gb), 15);
+		}
+		mix_slot(g.bus[1], src, n, (int32_t)(lc * gf), (int32_t)(lt * gf), 15);
+		mix_slot(g.bus[2], src, n, (int32_t)(rc * gf), (int32_t)(rt * gf), 15);
 		mix_slot(g.bus[5], src, n, (int32_t)(lc * fx), (int32_t)(lt * fx), 15);
 		mix_slot(g.bus[6], src, n, (int32_t)(rc * fx), (int32_t)(rt * fx), 15);
 		v.amVolCurrent = (uint16_t)tgt;
@@ -778,6 +786,9 @@ extern "C" int port_dspmix_class_percent(int cls)
 
 extern "C" int port_dspmix_class_gain(int cls) { return (int)((int64_t)port_dspmix_class_percent(cls) * kUnityGain / 100); }
 
+// ai.cpp: the back pair of each subframe, in order (NULL, NULL: silent)
+extern "C" void port_audio_rear(const int16_t* rl, const int16_t* rr, int n) __attribute__((weak));
+
 extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t master)
 {
 	if (n > kMaxN)
@@ -819,6 +830,19 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 	for (int k = 0; k < n; k++) {
 		outA[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[1][k] * master) >> g.masterShift));
 		outB[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[2][k] * master) >> g.masterShift));
+	}
+	// The back pair (surround: bus 8 left, bus 9 right, and 0x0CA0, bus 7, which Dolphin names back
+	// right): the GameCube matrixed it into its stereo pair for a Pro Logic II receiver; here it goes to
+	// the output's back speakers (ai.cpp), or folded into the front on a stereo one.
+	if (port_audio_rear) {
+		int16_t rl[kMaxN], rr[kMaxN];
+		bool any = false;
+		for (int k = 0; k < n; k++) {
+			rl[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[8][k] * master) >> g.masterShift));
+			rr[k] = (int16_t)sat16((int32_t)(((int64_t)(g.bus[9][k] + g.bus[7][k]) * master) >> g.masterShift));
+			any   = any || rl[k] || rr[k];
+		}
+		port_audio_rear(any ? rl : NULL, any ? rr : NULL, n);
 	}
 }
 
