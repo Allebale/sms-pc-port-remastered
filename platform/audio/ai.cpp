@@ -126,8 +126,22 @@ struct Ai {
 	// 8, SDL gives what the device has) and the back pair the DSP mixer made, waiting for its block
 	int chans;
 	std::mutex rearMu;
-	std::vector<int16_t> rear; // frames of (back left, back right), oldest first
-	size_t rearCount;
+	// each subframe's back pair, by where the DSP wrote its front left (dsp_buf in JASDSPBuf.cpp)
+	struct Rear {
+		const int16_t* at;
+		int n;
+		int16_t lr[2 * 128];
+	};
+	Rear rear[64];
+	int rearNext;
+	// which DSP frame (its front left) each DAC block carries (JASAiCtrl's vframeWork, decomp-patches/audio-06)
+	struct Dac {
+		const int16_t* dac;
+		const int16_t* dsp;
+		int frames;
+	};
+	Dac dacs[8];
+	int dacNext;
 	bool rearHeard; // for the log
 	std::vector<int16_t> back; // a block's back pair
 };
@@ -531,8 +545,8 @@ void init_output()
 	init_class_volume("SMS_SFX_VOLUME", PORT_DSPMIX_CLASS_SFX, "SFX");
 	g.fifo.assign(32768 * 4, 0);
 	g.chans = 2;
-	g.rear.assign(kBlockFrames * 8 * 2, 0);
-	g.rearCount = 0;
+	memset(g.rear, 0, sizeof g.rear);
+	memset(g.dacs, 0, sizeof g.dacs);
 	g.head = g.count = 0;
 	if (!g.enabled) {
 		port_log("[audio] SMS_NO_AUDIO: AI DMA idle (no mixing, no output)\n");
@@ -582,15 +596,31 @@ void dma_block()
 		port_dtk_mix(g.mix.data(), frames, kRate);
 		port_music_mix(g.mix.data(), frames, kRate);
 		port_clip_mix(g.mix.data(), frames, kRate);
-		// the back pair rendered for this block (the DSP renders a block's subframes before it plays)
+		// the back pair of the DSP frame this block carries, each sample with its own front one; taken once
+		// (a DSP frame played again, when the DSP fell behind, has none)
 		g.back.assign(frames * 2, 0);
 		{
 			std::lock_guard<std::mutex> lk(g.rearMu);
-			const size_t take = std::min(frames, g.rearCount);
-			if (take) {
-				memcpy(g.back.data(), g.rear.data(), take * 4);
-				memmove(g.rear.data(), g.rear.data() + take * 2, (g.rearCount - take) * 4);
-				g.rearCount -= take;
+			const int16_t* dsp = NULL;
+			for (const Ai::Dac& d : g.dacs)
+				if (d.dac == src)
+					dsp = d.dsp;
+			for (size_t i = 0; dsp && i < frames;) {
+				const int16_t* p = dsp + i;
+				Ai::Rear* r      = NULL;
+				for (Ai::Rear& e : g.rear)
+					if (e.at && p >= e.at && p < e.at + e.n)
+						r = &e;
+				if (!r) {
+					i++;
+					continue;
+				}
+				const int from = (int)(p - r->at);
+				const int take = std::min(r->n - from, (int)(frames - i));
+				memcpy(&g.back[i * 2], &r->lr[from * 2], (size_t)take * 4);
+				if (from + take >= r->n)
+					r->at = NULL;
+				i += (size_t)take;
 			}
 		}
 		if (g.chans < 4) // stereo: folded into the front (0.7 each) rather than lost
@@ -626,32 +656,45 @@ void dma_block()
 
 } // namespace
 
-// The DSP mixer's back pair, one subframe at a time (NULL: silent); kept until its block is played
-// (dma_block). At most 8 blocks wait: more (no blocks played) drops the oldest.
-extern "C" void port_audio_rear(const int16_t* rl, const int16_t* rr, int n)
+// The DSP mixer's back pair of a subframe whose front left it wrote at `outA` (NULL: silent), kept
+// for the DAC block that carries that DSP frame (dma_block)
+extern "C" void port_audio_rear(const int16_t* outA, const int16_t* rl, const int16_t* rr, int n)
 {
-	if (n <= 0)
+	if (n <= 0 || n > 128 || !outA)
 		return;
 	std::lock_guard<std::mutex> lk(g.rearMu);
-	const size_t cap = g.rear.size() / 2;
-	if (cap < (size_t)n)
-		return;
-	if (g.rearCount + (size_t)n > cap) {
-		const size_t drop = g.rearCount + (size_t)n - cap;
-		memmove(g.rear.data(), g.rear.data() + drop * 2, (g.rearCount - drop) * 4);
-		g.rearCount -= drop;
+	Ai::Rear* r = NULL;
+	for (Ai::Rear& e : g.rear)
+		if (e.at == outA)
+			r = &e; // that buffer again: written over
+	if (!r) {
+		r         = &g.rear[g.rearNext];
+		g.rearNext = (g.rearNext + 1) % (int)(sizeof g.rear / sizeof g.rear[0]);
 	}
-	int16_t* w = g.rear.data() + g.rearCount * 2;
+	r->at = outA, r->n = n;
 	for (int k = 0; k < n; k++) {
-		w[k * 2]     = rl ? rl[k] : 0;
-		w[k * 2 + 1] = rr ? rr[k] : 0;
+		r->lr[k * 2]     = rl ? rl[k] : 0;
+		r->lr[k * 2 + 1] = rr ? rr[k] : 0;
 	}
-	g.rearCount += (size_t)n;
 	if (rl && !g.rearHeard) {
 		g.rearHeard = true;
 		port_log("[audio] surround: the game sends sounds to the back speakers (%s)\n",
 		         g.chans >= 4 ? "played behind you" : "a stereo output: folded into the front");
 	}
+}
+
+// JASAiCtrl's vframeWork (decomp-patches/audio-06): DAC block `dac` now carries the DSP frame whose
+// front left is at `dspLeft`
+extern "C" void port_audio_dac_source(const int16_t* dac, const int16_t* dspLeft, int frames)
+{
+	std::lock_guard<std::mutex> lk(g.rearMu);
+	for (Ai::Dac& d : g.dacs)
+		if (d.dac == dac) {
+			d.dsp = dspLeft, d.frames = frames;
+			return;
+		}
+	g.dacs[g.dacNext] = Ai::Dac{dac, dspLeft, frames};
+	g.dacNext         = (g.dacNext + 1) % (int)(sizeof g.dacs / sizeof g.dacs[0]);
 }
 
 namespace {
