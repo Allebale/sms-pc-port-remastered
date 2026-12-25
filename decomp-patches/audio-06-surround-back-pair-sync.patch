@@ -1,0 +1,25 @@
+Reason: Audio: Kernel::vframeWork tells the port which DSP frame (its left buffer) each DAC block it fills carries, so the port's surround back channels (rendered with that DSP frame, platform/audio/ai.cpp) play with the same block, not a few blocks off.
+--- a/libs/JSystem/src/JAudio/JASystem/JASAiCtrl.cpp
++++ b/libs/JSystem/src/JAudio/JASystem/JASAiCtrl.cpp
+@@ -16,6 +16,11 @@
+ extern "C" int port_audio_music_gain_q15(void); // platform/audio/ai.cpp
+ #endif
+ 
++#ifdef TARGET_PC
++// platform/audio/ai.cpp: the surround option's back pair goes with the DSP frame each DAC block carries
++extern "C" void port_audio_dac_source(const s16* dac, const s16* dspLeft, s32 frames);
++#endif
++
+ namespace JASystem {
+ namespace Kernel {
+ 
+@@ -83,6 +88,9 @@
+ 		s16* buf1 = DSPBuf::mixDSP(getDacSize() / 2);
+ 		s16* buf2 = buf1 + getFrameSamples();
+ 		Calc::imixcopy(buf2, buf1, dac[dacp], getDacSize() / 2);
++#ifdef TARGET_PC
++		port_audio_dac_source(dac[dacp], buf1, getDacSize() / 2); // which DSP frame this DAC block plays
++#endif
+ 
+ 		if (extMixCallback) {
+ 			switch (extMixMode) {

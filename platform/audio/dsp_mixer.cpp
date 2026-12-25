@@ -786,8 +786,8 @@ extern "C" int port_dspmix_class_percent(int cls)
 
 extern "C" int port_dspmix_class_gain(int cls) { return (int)((int64_t)port_dspmix_class_percent(cls) * kUnityGain / 100); }
 
-// ai.cpp: the back pair of each subframe, in order (NULL, NULL: silent)
-extern "C" void port_audio_rear(const int16_t* rl, const int16_t* rr, int n) __attribute__((weak));
+// ai.cpp: the back pair of each subframe, by where its front left went (NULL, NULL: silent)
+extern "C" void port_audio_rear(const int16_t* outA, const int16_t* rl, const int16_t* rr, int n) __attribute__((weak));
 
 extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t master)
 {
@@ -842,7 +842,7 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 			rr[k] = (int16_t)sat16((int32_t)(((int64_t)(g.bus[9][k] + g.bus[7][k]) * master) >> g.masterShift));
 			any   = any || rl[k] || rr[k];
 		}
-		port_audio_rear(any ? rl : NULL, any ? rr : NULL, n);
+		port_audio_rear(outA, any ? rl : NULL, any ? rr : NULL, n); // (kept with this subframe's front output)
 	}
 }
 
