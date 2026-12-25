@@ -1207,7 +1207,15 @@ int apiWorldToCanvas(const SmsVec3* p, float* x, float* y, float* depth)
 	return 1;
 }
 
-const SmsCameraApi s_camera = {sizeof(SmsCameraApi), apiCameraGet, apiWorldToCanvas};
+int apiCameraBehind(float yaw)
+{
+	const int ok = modg_camera_behind(yaw);
+	if (ok)
+		s_camFrame = ~0u; // camera->get after it: where it is now
+	return ok;
+}
+
+const SmsCameraApi s_camera = {sizeof(SmsCameraApi), apiCameraGet, apiWorldToCanvas, apiCameraBehind};
 
 const SmsAudioApi s_audio = {sizeof(SmsAudioApi), modg_play_system_sound, modg_play_sound_at, modg_play_clip,
                              modg_play_music};
