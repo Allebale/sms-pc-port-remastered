@@ -1561,10 +1561,51 @@ int apiPad(int port, SmsPad* out)
 	return p.connected;
 }
 
-int apiKeyDown(int sc) { return sc > 0 && sc < 512 && s_keyDown[sc]; }
-int apiKeyPressed(int sc) { return sc > 0 && sc < 512 && s_keyPressed[sc]; }
-int apiKeyFromName(const char* name) { return GXPC_KeyFromName(name); }
-const char* apiKeyName(int sc) { return GXPC_KeyName(sc); }
+// The mouse's buttons are keys too, after the keyboard's: SMS_KEY_MOUSE + 1 left, + 2 middle, + 3 right, + 4 and
+// + 5 the side ones ("MOUSE_LEFT", "MOUSE_MIDDLE", "MOUSE_RIGHT", "MOUSE_X1", "MOUSE_X2"), as bindings.txt names them
+extern "C" int port_mouse_button_down(int button);
+const int kMouseKeys = 512; // SMS_KEY_MOUSE
+uint8_t s_mouseWas[8], s_mousePressed[8];
+// once a frame: the buttons that went down since the last
+void mouseSample()
+{
+	for (int b = 1; b < 8; b++) {
+		const uint8_t down = (uint8_t)port_mouse_button_down(b);
+		s_mousePressed[b]  = down && !s_mouseWas[b];
+		s_mouseWas[b]      = down;
+	}
+}
+int apiKeyDown(int sc)
+{
+	if (sc > kMouseKeys && sc < kMouseKeys + 8)
+		return menuOpen() ? 0 : port_mouse_button_down(sc - kMouseKeys);
+	return sc > 0 && sc < 512 && s_keyDown[sc];
+}
+int apiKeyPressed(int sc)
+{
+	if (sc > kMouseKeys && sc < kMouseKeys + 8)
+		return menuOpen() ? 0 : s_mousePressed[sc - kMouseKeys];
+	return sc > 0 && sc < 512 && s_keyPressed[sc];
+}
+const char* const kMouseNames[8] = {nullptr, "MOUSE_LEFT", "MOUSE_MIDDLE", "MOUSE_RIGHT", "MOUSE_X1", "MOUSE_X2", nullptr, nullptr};
+int apiKeyFromName(const char* name)
+{
+	for (int b = 1; name && b < 8; b++)
+		if (kMouseNames[b]) {
+			const char *a = name, *k = kMouseNames[b];
+			while (*a && *k && (*a == *k || *a == *k + 32))
+				a++, k++;
+			if (!*a && !*k)
+				return kMouseKeys + b;
+		}
+	return GXPC_KeyFromName(name);
+}
+const char* apiKeyName(int sc)
+{
+	if (sc > kMouseKeys && sc < kMouseKeys + 8 && kMouseNames[sc - kMouseKeys])
+		return kMouseNames[sc - kMouseKeys];
+	return GXPC_KeyName(sc);
+}
 
 // Keys the port keeps for itself (gx_platform.cpp, pad.cpp), whatever bindings.txt says.
 const char* portKey(int sc)
@@ -2191,6 +2232,7 @@ extern "C" void modh_frame(uint32_t frame, int mode)
 		hotReload();
 
 	netEvents();
+	mouseSample();
 	SmsEvFrame fe = {frame, mode};
 	modh_dispatch(SMS_EV_FRAME, &fe, sizeof fe);
 	drawBegin();

@@ -1955,6 +1955,13 @@ extern "C" int port_coop_in_p2 = 0;
 
 // A first-person mod's mouse look (api->held_fludd take_mouse, mod_runtime.cpp): the mouse's motion
 // in pixels since it last took it (right and down positive), and 1 while the mouse is captured.
+// A mouse button (1 left, 2 middle, 3 right, 4 and 5 the side ones) held now, as the bindings see it (the
+// click that gives mouse look its capture back is not one): for mods (input->key_down's MOUSE_LEFT ...)
+extern "C" int port_mouse_button_down(int button)
+{
+	return button >= 1 && kMouseBase + button < kKeyCodes && g_key[kMouseBase + button] ? 1 : 0;
+}
+
 extern "C" int port_mouse_take_look(float* dx, float* dy)
 {
 	*dx = (float)g_lookDX;
