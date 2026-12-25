@@ -83,6 +83,7 @@ int modg_player_set_hidden_parts_of(int player, uint32_t parts);
 int modg_player_view(int player, float* rect); // its part of the screen (x, y, w, h, 0 to 1): 1 while split
 
 int modg_camera_get(SmsCamera* out);
+int modg_camera_behind(float yaw);
 
 int modg_world_area_kind(int area);
 int modg_world_of(int area);

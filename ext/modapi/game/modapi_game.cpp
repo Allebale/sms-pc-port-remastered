@@ -2118,6 +2118,18 @@ extern "C" int modg_camera_get(SmsCamera* out)
 	return s.valid;
 }
 
+// camera->behind: the camera behind Mario looking along `yaw` (degrees), at once, as the game puts it
+// after its own warps (and co-op after a player's)
+extern "C" int modg_camera_behind(float yaw)
+{
+	CPolarSubCamera* c = s_stageReady ? gpCamera : 0;
+	if (!c || c->mMode >= CAMERA_MODE_REPRODUCE_DEMO || c->isNowInbetween())
+		return 0;
+	const s16 face = (s16)(int)(yaw * (65536.0f / 360.0f));
+	c->warpPosAndAt(c->mCurrentTarget.unk28, (s16)(face + 0x8000));
+	return 1;
+}
+
 extern "C" void modg_play_system_sound(uint32_t id)
 {
 	if (MSound* sound = SMSGetMSound())
