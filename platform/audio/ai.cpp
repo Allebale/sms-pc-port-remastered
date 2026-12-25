@@ -137,8 +137,8 @@ struct Ai {
 	// which DSP frame (its front left) each DAC block carries (JASAiCtrl's vframeWork, decomp-patches/audio-06)
 	struct Dac {
 		const int16_t* dac;
-		const int16_t* dsp;
-		int frames;
+		int frames;          // its back pair (0: none or played), copied as its front was
+		int16_t lr[2 * 1024];
 	};
 	Dac dacs[8];
 	int dacNext;
@@ -596,32 +596,15 @@ void dma_block()
 		port_dtk_mix(g.mix.data(), frames, kRate);
 		port_music_mix(g.mix.data(), frames, kRate);
 		port_clip_mix(g.mix.data(), frames, kRate);
-		// the back pair of the DSP frame this block carries, each sample with its own front one; taken once
-		// (a DSP frame played again, when the DSP fell behind, has none)
+		// the back pair copied with this block's front (port_audio_dac_source), played once
 		g.back.assign(frames * 2, 0);
 		{
 			std::lock_guard<std::mutex> lk(g.rearMu);
-			const int16_t* dsp = NULL;
-			for (const Ai::Dac& d : g.dacs)
-				if (d.dac == src)
-					dsp = d.dsp;
-			for (size_t i = 0; dsp && i < frames;) {
-				const int16_t* p = dsp + i;
-				Ai::Rear* r      = NULL;
-				for (Ai::Rear& e : g.rear)
-					if (e.at && p >= e.at && p < e.at + e.n)
-						r = &e;
-				if (!r) {
-					i++;
-					continue;
+			for (Ai::Dac& d : g.dacs)
+				if (d.dac == src && d.frames) {
+					memcpy(g.back.data(), d.lr, std::min(frames, (size_t)d.frames) * 4);
+					d.frames = 0;
 				}
-				const int from = (int)(p - r->at);
-				const int take = std::min(r->n - from, (int)(frames - i));
-				memcpy(&g.back[i * 2], &r->lr[from * 2], (size_t)take * 4);
-				if (from + take >= r->n)
-					r->at = NULL;
-				i += (size_t)take;
-			}
 		}
 		if (g.chans < 4) // stereo: folded into the front (0.7 each) rather than lost
 			for (size_t i = 0; i < frames; i++) {
@@ -683,18 +666,44 @@ extern "C" void port_audio_rear(const int16_t* outA, const int16_t* rl, const in
 	}
 }
 
-// JASAiCtrl's vframeWork (decomp-patches/audio-06): DAC block `dac` now carries the DSP frame whose
-// front left is at `dspLeft`
+// JASAiCtrl's vframeWork (decomp-patches/audio-06): DAC block `dac` was just filled from the DSP frame
+// whose front left is at `dspLeft`: its back pair is copied now, with the front (the DSP writes that buffer
+// again 3 frames later, before this block plays)
 extern "C" void port_audio_dac_source(const int16_t* dac, const int16_t* dspLeft, int frames)
 {
+	if (!dac || !dspLeft || frames <= 0)
+		return;
+	if (frames > 1024)
+		frames = 1024;
 	std::lock_guard<std::mutex> lk(g.rearMu);
-	for (Ai::Dac& d : g.dacs)
-		if (d.dac == dac) {
-			d.dsp = dspLeft, d.frames = frames;
-			return;
+	Ai::Dac* d = NULL;
+	for (Ai::Dac& e : g.dacs)
+		if (e.dac == dac)
+			d = &e;
+	if (!d) {
+		d         = &g.dacs[g.dacNext];
+		g.dacNext = (g.dacNext + 1) % (int)(sizeof g.dacs / sizeof g.dacs[0]);
+	}
+	d->dac = dac;
+	memset(d->lr, 0, (size_t)frames * 4);
+	for (int i = 0; i < frames;) {
+		const int16_t* p = dspLeft + i;
+		Ai::Rear* r      = NULL;
+		for (Ai::Rear& e : g.rear)
+			if (e.at && p >= e.at && p < e.at + e.n)
+				r = &e;
+		if (!r) {
+			i++;
+			continue;
 		}
-	g.dacs[g.dacNext] = Ai::Dac{dac, dspLeft, frames};
-	g.dacNext         = (g.dacNext + 1) % (int)(sizeof g.dacs / sizeof g.dacs[0]);
+		const int from = (int)(p - r->at);
+		const int take = std::min(r->n - from, frames - i);
+		memcpy(&d->lr[i * 2], &r->lr[from * 2], (size_t)take * 4);
+		if (from + take >= r->n)
+			r->at = NULL; // taken: a DSP frame played again (the DSP behind) has none
+		i += take;
+	}
+	d->frames = frames;
 }
 
 namespace {
