@@ -177,8 +177,10 @@ Two port-side problems made the music irregular and thin; both are fixed:
 
 In stereo output mode (the IPL default, and what the port's `OSGetSoundMode` returns) JAudio routes only to buses 1–4 and remaps bus 8 to 11.
 Retail used nothing else in the traced segment.
-Surround mode (output mode 2, from the in-game option menu) uses buses 8/9 and the auto mixer's dolby byte; the microcode's matrix encoding into the stereo pair is **not verified** (buses 8/9 are currently dropped).
-An oracle run that selects surround in the options menu would settle it.
+Surround mode (output mode 2, from the in-game option menu) uses buses 8/9 and the auto mixer's dolby byte (front 0 to back 127).
+The port splits an auto-mixer voice by a sine law on that byte between buses 1/2 and 8/9 (as Dolphin's Zelda HLE does), and takes bus 8 as back left and buses 9 and 7 (0x0CA0, Dolphin's back right) as back right.
+That pair goes to the output's back speakers when SDL opens 4, 6 or 8 channels (`SMS_AUDIO_CHANNELS`, default 8; SDL gives what the device has), one block's worth with each DMA block (`port_audio_rear`), and is folded into the front at 0.7 on a stereo output.
+The microcode's own matrix encoding into the stereo pair (for a Pro Logic II decoder) is **not reproduced**; an oracle run that selects surround in the options menu would show it.
 
 ## Wave data
 
