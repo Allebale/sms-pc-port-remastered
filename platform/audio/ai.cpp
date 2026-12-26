@@ -608,10 +608,10 @@ void init_output()
 	g.frameW = kFrame;
 	g.fifo.assign(32768 * kWide, 0);
 	e          = getenv("SMS_SURROUND");
-	g.surround = e && (strcmp(e, "original") == 0 || strcmp(e, "0") == 0) ? 0 : e && (strcmp(e, "atmos") == 0 || strcmp(e, "2") == 0) ? 2 : 1;
+	g.surround = e && (strcmp(e, "original") == 0 || strcmp(e, "0") == 0) ? 0 : e && (strcmp(e, "enhanced") == 0 || strcmp(e, "1") == 0) ? 1 : 2; // Atmos unless said
 	static const char* const kStrengthEnv[4] = {"SMS_SURROUND_MUSIC", "SMS_SURROUND_WALLS", "SMS_SURROUND_DOPPLER",
 	                                            "SMS_SURROUND_ROOM"};
-	static const int kStrengthDefault[4]     = {0, 100, 100, 100};
+	static const int kStrengthDefault[4]     = {75, 100, 100, 100};
 	for (int k = 0; k < 4; k++) {
 		e         = getenv(kStrengthEnv[k]);
 		int v     = e && *e ? atoi(e) : kStrengthDefault[k];
@@ -786,7 +786,8 @@ extern "C" int port_audio_bed_wanted(void) { return g.chans >= 4; }
 
 // The Surround setting (SMS_SURROUND, surround in settings.txt): 1 Enhanced, sounds heard from Mario
 // (MSHandle, decomp-patches audio-07) and placed round him with their height, reverb behind too; 0
-// Original, the GameCube's front and back from the camera.
+// Original, the GameCube's front and back from the camera; 2 Atmos (the default), Enhanced with each sound its
+// own spatial object where Windows' spatial sound is on.
 extern "C" int port_surround_enhanced(void) { return g.surround.load(std::memory_order_relaxed) >= 1; }
 
 // Surround Enhanced and Atmos's strengths, in percent: 0 the music's spread round you, 1 the walls'
