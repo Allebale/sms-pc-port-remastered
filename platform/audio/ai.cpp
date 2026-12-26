@@ -138,6 +138,7 @@ struct Ai {
 		int16_t lr[PORT_BED_COUNT * 128];
 		uint64_t objOn;              // the Atmos setting's voices there (port_audio_objects)
 		uint16_t pos[PORT_OBJECTS];  // and where each is (az << 8 | el)
+		uint8_t dist[PORT_OBJECTS];  // and how far (Voice::distance)
 		int16_t obj[PORT_OBJECTS * 128];
 	};
 	Rear rear[64];
@@ -149,6 +150,7 @@ struct Ai {
 		int16_t lr[PORT_BED_COUNT * 1024];
 		uint64_t objOn[16];               // by 80-frame piece (a subframe): its voices
 		uint16_t pos[16][PORT_OBJECTS];   // and where each is
+		uint8_t dist[16][PORT_OBJECTS];   // and how far
 		int16_t obj[PORT_OBJECTS * 1024]; // voice by voice
 	};
 	Dac dacs[8];
@@ -159,6 +161,7 @@ struct Ai {
 	std::vector<int16_t> objBack; // its voices (frames each, voice by voice)
 	uint64_t onBack[16];
 	uint16_t posBack[16][PORT_OBJECTS];
+	uint8_t distBack[16][PORT_OBJECTS];
 };
 // Never destroyed: exit() (Quit, closing the window) runs while SDL's audio
 // thread and the game's threads still use it, and a destroyed mutex threw
@@ -166,8 +169,9 @@ struct Ai {
 Ai& g = *new Ai();
 
 const int kFrame = 2 + PORT_BED_COUNT; // the FIFO's frame: front left, front right, then PORT_BED_*
-// with the Atmos setting's voices: then PORT_OBJECTS samples and PORT_OBJECTS places (az << 8 | el, 0 none)
-const int kWide = kFrame + 2 * PORT_OBJECTS;
+// with the Atmos setting's voices: then PORT_OBJECTS samples, PORT_OBJECTS places (az << 8 | el, 0 none)
+// and PORT_OBJECTS distances (Voice::distance)
+const int kWide = kFrame + 3 * PORT_OBJECTS;
 size_t fifo_cap() { return g.fifo.size() / (size_t)g.frameW; }
 
 int16_t clip16(int32_t v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }
@@ -185,7 +189,7 @@ void layout(const s16* f, int16_t* out, int ch, int volume)
 	case kWide: // spatial_win.cpp's frame: the samples at `volume`, the places as they are
 		for (int i = 0; i < kFrame + PORT_OBJECTS; i++)
 			out[i] = clip16((f[i] * volume) >> 8);
-		memcpy(out + kFrame + PORT_OBJECTS, f + kFrame + PORT_OBJECTS, PORT_OBJECTS * 2);
+		memcpy(out + kFrame + PORT_OBJECTS, f + kFrame + PORT_OBJECTS, 2 * PORT_OBJECTS * 2);
 		return;
 	case 11:
 		for (int i = 0; i < 11; i++)
@@ -672,6 +676,7 @@ void dma_block()
 							memcpy(&g.objBack[(size_t)v * frames], &d.obj[v * 1024], take * 2);
 						memcpy(g.onBack, d.objOn, sizeof g.onBack);
 						memcpy(g.posBack, d.pos, sizeof g.posBack);
+						memcpy(g.distBack, d.dist, sizeof g.distBack);
 						memset(d.objOn, 0, sizeof d.objOn);
 					}
 					d.frames = 0;
@@ -710,6 +715,7 @@ void dma_block()
 						const bool on            = (g.onBack[piece] >> v) & 1;
 						w[kFrame + v]            = on ? g.objBack[(size_t)v * frames + i] : 0;
 						w[kFrame + PORT_OBJECTS + v] = on ? (int16_t)g.posBack[piece][v] : 0;
+						w[kFrame + 2 * PORT_OBJECTS + v] = on ? (int16_t)g.distBack[piece][v] : 0;
 					}
 				}
 				g.count++;
@@ -771,7 +777,7 @@ extern "C" void port_audio_bed(const int16_t* outA, const int16_t* bed, int n)
 
 // The Atmos setting's voices of the subframe whose front left the DSP wrote at `outA` (after its
 // port_audio_bed): kept with it for its DAC block
-extern "C" void port_audio_objects(const int16_t* outA, const int16_t* samples, const uint16_t* pos, uint64_t on, int n)
+extern "C" void port_audio_objects(const int16_t* outA, const int16_t* samples, const uint16_t* pos, const uint8_t* dist, uint64_t on, int n)
 {
 	if (n <= 0 || n > 128 || !outA)
 		return;
@@ -780,6 +786,7 @@ extern "C" void port_audio_objects(const int16_t* outA, const int16_t* samples, 
 		if (e.at == outA) {
 			e.objOn = on;
 			memcpy(e.pos, pos, sizeof e.pos);
+			memcpy(e.dist, dist, sizeof e.dist);
 			for (int v = 0; v < PORT_OBJECTS; v++)
 				if ((on >> v) & 1)
 					memcpy(&e.obj[v * 128], &samples[v * n], (size_t)n * 2);
@@ -827,6 +834,7 @@ extern "C" void port_audio_dac_source(const int16_t* dac, const int16_t* dspLeft
 			const int piece = std::min(i / 80, 15);
 			d->objOn[piece] |= r->objOn;
 			memcpy(d->pos[piece], r->pos, sizeof r->pos);
+			memcpy(d->dist[piece], r->dist, sizeof r->dist);
 			for (int v = 0; v < PORT_OBJECTS; v++)
 				if ((r->objOn >> v) & 1)
 					memcpy(&d->obj[v * 1024 + i], &r->obj[v * 128 + from], (size_t)take * 2);
