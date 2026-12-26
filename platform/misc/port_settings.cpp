@@ -195,7 +195,7 @@ const char* const kSwitches[] = {"mpCollision", "fxaa", "heatHaze", "specialShin
                                  "closeCameraMouse", "cstickOrbit", "rawMouse", "invertFluddAimY", "preciseTimer"};
 // Whole numbers, as shown; Off is 0.
 const char* const kNumbers[] = {"sharpen", "brightness", "frameRate", "hdrPaperWhite", "hdrPeak", "hdrContrast", "hdrSaturation",
-                                "hdrHighlights", "volume", "musicVolume", "sfxVolume", "cameraSpeed", "mouseSensitivity",
+                                "hdrHighlights", "volume", "musicVolume", "sfxVolume", "surroundMusic", "surroundWalls", "surroundDoppler", "surroundRoom", "cameraSpeed", "mouseSensitivity",
                                 "softTrigger", "stickDeadzone", "rumbleStrength", "fluddTrigger"};
 // 2x and so on as the number; Native is 1 and Off 0.
 const char* const kTimes[] = {"resolution", "msaa", "anisotropic"};

@@ -54,6 +54,8 @@ extern "C" int GXPC_GetSpeed(void) __attribute__((weak));
 extern "C" void port_dtk_mix(s16* lr, size_t frames, u32 outRate);
 extern "C" void port_clip_mix(int16_t* lr, size_t frames, uint32_t outRate); // port_clips.cpp: the port's own clips
 extern "C" void port_music_mix(int16_t* lr, size_t frames, uint32_t outRate); // and a mod's music
+// dsp_mixer.cpp: the music's gains at the front, beside and behind for a spread (0 front only, 1 most round you)
+extern "C" void port_music_spread(double amount, double* front, double* side, double* rear);
 #ifdef _WIN32
 extern "C" int port_spatial_start(int rate); // spatial_win.cpp
 #endif
@@ -157,7 +159,11 @@ struct Ai {
 	int dacNext;
 	bool rearHeard; // for the log
 	std::atomic<int> surround; // the Surround setting: 0 Original (the GameCube's), 1 Enhanced (round Mario)
+	// Surround Enhanced and Atmos, in percent: how far the music spreads round you, and how strong the
+	// walls' muffling, the Doppler and the room's echo are (port_surround_strength)
+	std::atomic<int> strength[4];
 	std::vector<int16_t> back; // a block's other speakers
+	std::vector<int16_t> music; // a block's streamed music (port_dtk_mix, port_music_mix), apart
 	std::vector<int16_t> objBack; // its voices (frames each, voice by voice)
 	uint64_t onBack[16];
 	uint16_t posBack[16][PORT_OBJECTS];
@@ -601,6 +607,15 @@ void init_output()
 	g.fifo.assign(32768 * kWide, 0);
 	e          = getenv("SMS_SURROUND");
 	g.surround = e && (strcmp(e, "original") == 0 || strcmp(e, "0") == 0) ? 0 : e && (strcmp(e, "atmos") == 0 || strcmp(e, "2") == 0) ? 2 : 1;
+	static const char* const kStrengthEnv[4] = {"SMS_SURROUND_MUSIC", "SMS_SURROUND_WALLS", "SMS_SURROUND_DOPPLER",
+	                                            "SMS_SURROUND_ROOM"};
+	static const int kStrengthDefault[4]     = {50, 100, 100, 100};
+	for (int k = 0; k < 4; k++) {
+		e         = getenv(kStrengthEnv[k]);
+		int v     = e && *e ? atoi(e) : kStrengthDefault[k];
+		v         = e && strcmp(e, "off") == 0 ? 0 : v;
+		g.strength[k] = v < 0 ? 0 : v > 200 ? 200 : v;
+	}
 	g.chans = 2;
 	memset(g.rear, 0, sizeof g.rear);
 	memset(g.dacs, 0, sizeof g.dacs);
@@ -659,8 +674,17 @@ void dma_block()
 			g.mix[i * 2]     = g.swap ? src[i * 2 + 1] : src[i * 2];
 			g.mix[i * 2 + 1] = g.swap ? src[i * 2] : src[i * 2 + 1];
 		}
-		port_dtk_mix(g.mix.data(), frames, kRate);
-		port_music_mix(g.mix.data(), frames, kRate);
+		// the disc's streamed music and a mod's: apart first, so Surround Enhanced and Atmos can spread
+		// them round you as the game's own music is (dsp_mixer.cpp)
+		g.music.assign(frames * 2, 0);
+		port_dtk_mix(g.music.data(), frames, kRate);
+		port_music_mix(g.music.data(), frames, kRate);
+		const bool spread = g.chans >= 4 && g.surround.load(std::memory_order_relaxed) >= 1 && g.strength[0].load() > 0;
+		double front = 1.0, side = 0.0, rear = 0.0;
+		if (spread)
+			port_music_spread(g.strength[0].load() / 100.0, &front, &side, &rear);
+		for (size_t i = 0; i < frames * 2; i++)
+			g.mix[i] = clip16(g.mix[i] + (int32_t)(g.music[i] * front));
 		port_clip_mix(g.mix.data(), frames, kRate);
 		// the other speakers copied with this block's front (port_audio_dac_source), played once
 		g.back.assign(frames * PORT_BED_COUNT, 0);
@@ -683,6 +707,15 @@ void dma_block()
 					d.frames = 0;
 				}
 		}
+		if (spread) // the music's share beside and behind you
+			for (size_t i = 0; i < frames; i++) {
+				int16_t* b         = &g.back[i * PORT_BED_COUNT];
+				const int32_t l    = g.music[i * 2], r = g.music[i * 2 + 1];
+				b[PORT_BED_SL]     = clip16(b[PORT_BED_SL] + (int32_t)(l * side));
+				b[PORT_BED_SR]     = clip16(b[PORT_BED_SR] + (int32_t)(r * side));
+				b[PORT_BED_BL]     = clip16(b[PORT_BED_BL] + (int32_t)(l * rear));
+				b[PORT_BED_BR]     = clip16(b[PORT_BED_BR] + (int32_t)(r * rear));
+			}
 		if (g.chans < 4) // stereo: folded into the front (0.7 each) rather than lost
 			for (size_t i = 0; i < frames; i++) {
 				const int16_t* b = &g.back[i * PORT_BED_COUNT];
@@ -744,6 +777,13 @@ extern "C" int port_audio_bed_wanted(void) { return g.chans >= 4; }
 // (MSHandle, decomp-patches audio-07) and placed round him with their height, reverb behind too; 0
 // Original, the GameCube's front and back from the camera.
 extern "C" int port_surround_enhanced(void) { return g.surround.load(std::memory_order_relaxed) >= 1; }
+
+// Surround Enhanced and Atmos's strengths, in percent: 0 the music's spread round you, 1 the walls'
+// muffling, 2 the Doppler, 3 the room's echo (SMS_SURROUND_MUSIC, _WALLS, _DOPPLER, _ROOM)
+extern "C" int port_surround_strength(int which)
+{
+	return which >= 0 && which < 4 ? g.strength[which].load(std::memory_order_relaxed) : 100;
+}
 
 // Atmos: each placed voice an object of its own (Windows' spatial sound, spatial_win.cpp)
 extern "C" int port_audio_objects_wanted(void) { return g.frameW == kWide && g.surround.load(std::memory_order_relaxed) == 2; }
@@ -1035,6 +1075,44 @@ int surround_set(int i)
 	return 1;
 }
 
+// Surround's strengths (percent), stepped
+const int kStrengthSteps[] = {0, 25, 50, 75, 100, 125, 150, 200};
+const int kStrengthN       = (int)(sizeof kStrengthSteps / sizeof kStrengthSteps[0]);
+int strength_count() { return kStrengthN; }
+const char* strength_name(int i)
+{
+	static char text[16];
+	const int v = kStrengthSteps[i < 0 ? 0 : i >= kStrengthN ? kStrengthN - 1 : i];
+	if (v == 0)
+		return "Off";
+	snprintf(text, sizeof text, "%d", v);
+	return text;
+}
+int strength_get(int k)
+{
+	const int v = g.strength[k].load();
+	int best    = 0;
+	for (int i = 1; i < kStrengthN; i++)
+		if (abs(kStrengthSteps[i] - v) < abs(kStrengthSteps[best] - v))
+			best = i;
+	return best;
+}
+int strength_set(int k, int i)
+{
+	if (i < 0 || i >= kStrengthN)
+		return 0;
+	g.strength[k].store(kStrengthSteps[i]);
+	return 1;
+}
+int music_spread_get() { return strength_get(0); }
+int music_spread_set(int i) { return strength_set(0, i); }
+int walls_get() { return strength_get(1); }
+int walls_set(int i) { return strength_set(1, i); }
+int doppler_get() { return strength_get(2); }
+int doppler_set(int i) { return strength_set(2, i); }
+int room_get() { return strength_get(3); }
+int room_set(int i) { return strength_set(3, i); }
+
 int sfx_count() { return class_list(PORT_DSPMIX_CLASS_SFX).n; }
 const char* sfx_name(int i) { return percent_name(class_list(PORT_DSPMIX_CLASS_SFX), i); }
 int sfx_get() { return class_get(PORT_DSPMIX_CLASS_SFX); }
@@ -1052,6 +1130,18 @@ const PortSetting kAudioSettings[] = {
 	{ "surround", PORT_SETTINGS_PAGE_GAMEPLAY, 36, "Surround",
 	  "With Surround in the Options. Atmos needs Windows spatial sound, else Enhanced", 0, class_available,
 	  surround_count, surround_name, surround_get, surround_set },
+	{ "surroundMusic", PORT_SETTINGS_PAGE_GAMEPLAY, 37, "Surround Music",
+	  "Surround Enhanced or Atmos. How far the music spreads round you. Off keeps it in front", 0, class_available,
+	  strength_count, strength_name, music_spread_get, music_spread_set },
+	{ "surroundWalls", PORT_SETTINGS_PAGE_GAMEPLAY, 38, "Surround Walls",
+	  "Surround Enhanced or Atmos. How muffled sounds behind walls are, in percent", 0, class_available,
+	  strength_count, strength_name, walls_get, walls_set },
+	{ "surroundDoppler", PORT_SETTINGS_PAGE_GAMEPLAY, 39, "Surround Doppler",
+	  "Surround Enhanced or Atmos. How much moving sounds change pitch, in percent", 0, class_available,
+	  strength_count, strength_name, doppler_get, doppler_set },
+	{ "surroundRoom", PORT_SETTINGS_PAGE_GAMEPLAY, 40, "Surround Room Echo",
+	  "Surround Enhanced or Atmos. How much caves and rooms echo more than the open, in percent", 0,
+	  class_available, strength_count, strength_name, room_get, room_set },
 };
 
 } // namespace
