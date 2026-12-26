@@ -183,6 +183,7 @@ const Words kWords[] = {
     {"gameGamma", {{"Off", "\"off\""}, {"2.2", "\"2.2\""}, {"2.35", "\"2.35\""}, {"2.5", "\"2.5\""}, {"2.8", "\"2.8\""}}},
     {"displayGamma", {{"sRGB", "\"srgb\""}, {"2.2", "\"2.2\""}, {"2.4", "\"2.4\""}}},
     {"vsync", {{"Off", "\"off\""}, {"On", "\"on\""}, {"Adaptive", "\"adaptive\""}}},
+    {"surround", {{"Original", "\"original\""}, {"Enhanced", "\"enhanced\""}}},
     {"buttonPrompts", {{"GameCube", "\"gamecube\""}, {"Auto", "\"auto\""}, {"Xbox", "\"xbox\""}, {"PlayStation", "\"playstation\""},
                        {"Steam Deck", "\"steamdeck\""}, {"Nintendo", "\"nintendo\""}, {"Keyboard", "\"keyboard\""}}},
     {"promptPad", {{"Match", "\"match\""}, {"GameCube", "\"gamecube\""}, {"Xbox", "\"xbox\""}, {"PlayStation", "\"playstation\""},

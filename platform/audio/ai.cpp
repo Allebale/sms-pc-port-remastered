@@ -147,6 +147,7 @@ struct Ai {
 	Dac dacs[8];
 	int dacNext;
 	bool rearHeard; // for the log
+	std::atomic<int> surround; // the Surround setting: 0 Original (the GameCube's), 1 Enhanced (round Mario)
 	std::vector<int16_t> back; // a block's other speakers
 };
 // Never destroyed: exit() (Quit, closing the window) runs while SDL's audio
@@ -575,6 +576,8 @@ void init_output()
 	init_class_volume("SMS_MUSIC_VOLUME", PORT_DSPMIX_CLASS_MUSIC, "music");
 	init_class_volume("SMS_SFX_VOLUME", PORT_DSPMIX_CLASS_SFX, "SFX");
 	g.fifo.assign(32768 * kFrame, 0);
+	e          = getenv("SMS_SURROUND");
+	g.surround = e && (strcmp(e, "original") == 0 || strcmp(e, "0") == 0) ? 0 : 1;
 	g.chans = 2;
 	memset(g.rear, 0, sizeof g.rear);
 	memset(g.dacs, 0, sizeof g.dacs);
@@ -692,6 +695,11 @@ extern "C" void port_audio_pull(int16_t* out, int frames)
 
 // The DSP mixer asks: are the other speakers played (else voices keep the game's front and back pairs)?
 extern "C" int port_audio_bed_wanted(void) { return g.chans >= 4; }
+
+// The Surround setting (SMS_SURROUND, surround in settings.txt): 1 Enhanced, sounds heard from Mario
+// (MSHandle, decomp-patches audio-07) and placed round him with their height, reverb behind too; 0
+// Original, the GameCube's front and back from the camera.
+extern "C" int port_surround_enhanced(void) { return g.surround.load(std::memory_order_relaxed); }
 
 // The DSP mixer's other speakers (PORT_BED_COUNT a sample) of a subframe whose front left it wrote at
 // `outA` (NULL: silent), kept for the DAC block that carries that DSP frame (port_audio_dac_source)
@@ -938,6 +946,16 @@ const char* music_name(int i) { return percent_name(class_list(PORT_DSPMIX_CLASS
 int music_get() { return class_get(PORT_DSPMIX_CLASS_MUSIC); }
 int music_set(int i) { return class_set(PORT_DSPMIX_CLASS_MUSIC, i); }
 
+const char* const kSurroundNames[] = {"Original", "Enhanced"};
+int surround_count() { return 2; }
+const char* surround_name(int i) { return kSurroundNames[i <= 0 ? 0 : 1]; }
+int surround_get() { return g.surround.load() ? 1 : 0; }
+int surround_set(int i)
+{
+	g.surround.store(i ? 1 : 0);
+	return 1;
+}
+
 int sfx_count() { return class_list(PORT_DSPMIX_CLASS_SFX).n; }
 const char* sfx_name(int i) { return percent_name(class_list(PORT_DSPMIX_CLASS_SFX), i); }
 int sfx_get() { return class_get(PORT_DSPMIX_CLASS_SFX); }
@@ -952,6 +970,9 @@ const PortSetting kAudioSettings[] = {
 	{ "sfxVolume", PORT_SETTINGS_PAGE_GAMEPLAY, 34, "SFX Volume",
 	  "How loud sound effects are, Mario's voice included. 0 is silent, 100 is full.", 0, class_available, sfx_count,
 	  sfx_name, sfx_get, sfx_set },
+	{ "surround", PORT_SETTINGS_PAGE_GAMEPLAY, 36, "Surround",
+	  "With Surround in the Options, Original as the GameCube or Enhanced round Mario", 0, class_available,
+	  surround_count, surround_name, surround_get, surround_set },
 };
 
 } // namespace

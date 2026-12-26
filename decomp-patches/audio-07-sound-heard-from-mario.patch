@@ -1,21 +1,20 @@
-Reason: Audio: a sound's pan and front/back (the surround option's back pair) heard from Mario's head instead of from the camera, turned as the camera looks, so an enemy behind Mario plays behind in third person too (the camera stands behind him); and its height above or below him for the surround output's top speakers (port_se_set_elevation). Distance and volume stay the game's; near Mario (his own sounds) unchanged; SMS_SURROUND_FROM_CAMERA=1 keeps the game's way.
+Reason: Audio: a sound's pan and front/back (the surround option's back pair) heard from Mario's head instead of from the camera, turned as the camera looks, so an enemy behind Mario plays behind in third person too (the camera stands behind him); and its height above or below him for the surround output's top speakers (port_se_set_elevation). Distance and volume stay the game's; near Mario (his own sounds) unchanged; the Surround setting's Original (SMS_SURROUND=original) keeps the game's way.
 --- a/src/MSound/MSHandle.cpp
 +++ b/src/MSound/MSHandle.cpp
-@@ -5,6 +5,13 @@
+@@ -5,6 +5,12 @@
  #include <JSystem/JAudio/JALibrary/JALSystem.hpp>
  #include <JSystem/JAudio/JALibrary/JALCalc.hpp>
  #include <math.h>
 +#ifdef TARGET_PC
 +#include <Player/MarioAccess.hpp>
-+#include <stdlib.h>
-+#include <string.h>
 +// JASChannel.cpp (decomp-patches zzz-audio-08): a sound effect track's height, 0x80 | 1..127 (64 level), 0 none
 +extern "C" void port_se_set_elevation(int route, int code);
++extern "C" int port_surround_enhanced(void); // the Surround setting (platform/audio/ai.cpp): 0 Original
 +#endif
  
  // rogue includes needed for matching sinit & bss
  #include <MSound/MSSetSound.hpp>
-@@ -104,12 +111,50 @@
+@@ -104,12 +110,45 @@
  	setSeInterPitch(4, pitch, moveTime, 0.0f);
  }
  
@@ -23,16 +22,11 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +// Port: where a sound is, for its pan and its front/back (surround), heard from Mario rather than from the
 +// camera (turned as the camera looks): in third person the camera stands behind him, so an enemy right
 +// behind Mario was still in front of it, and played from the front. Its distance (volume) is the game's.
-+// Near Mario (his own sounds) it stays as the game had it. SMS_SURROUND_FROM_CAMERA=1: the game's way.
++// Near Mario (his own sounds) it stays as the game had it. The Surround setting's Original: the game's way.
 +static bool MSFromMario(const Vec& camPos, const Vec* trans, Vec* rel, f32* dist)
 +{
-+	static int fromCamera = -1;
-+	if (fromCamera < 0) {
-+		const char* e = getenv("SMS_SURROUND_FROM_CAMERA");
-+		fromCamera    = e && *e && strcmp(e, "0") != 0;
-+	}
 +	JAIBasic* basic = JAIBasic::getInterface();
-+	if (fromCamera || !trans || !gpMarioPos || !basic || !basic->mAudioCameras || !basic->mAudioCameras[0].nViewMtx)
++	if (!port_surround_enhanced() || !trans || !gpMarioPos || !basic || !basic->mAudioCameras || !basic->mAudioCameras[0].nViewMtx)
 +		return false;
 +	Vec ears = {gpMarioPos->x, gpMarioPos->y + 120.0f, gpMarioPos->z}; // his head
 +	Vec m    = basic->mAudioCameras[0].toCamSpace(ears);
@@ -66,7 +60,7 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
  	f32 d = calcPan(ptr->mCamSpacePos, thing,
  	                smSeCategory[MSGetSeCategory(getID())].unk4);
  	setSeInterPan(4, d, moveTime, 0);
-@@ -152,6 +197,14 @@
+@@ -152,6 +191,14 @@
  
  void MSHandle::setSeDistanceDolby(u8 moveTime)
  {

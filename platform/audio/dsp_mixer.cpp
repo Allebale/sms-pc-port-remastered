@@ -174,7 +174,8 @@ struct State {
 	int32_t bus[kBuses][kMaxN];
 	// the surround output's other speakers (PORT_BED_*: centre, sides, backs, tops), past the front pair
 	int32_t bed[PORT_BED_COUNT][kMaxN];
-	bool bedWanted; // the output plays them (ai.cpp): voices placed round the listener, reverb behind too
+	bool bedWanted; // the output plays them (ai.cpp)
+	bool enhanced;  // and the Surround setting is Enhanced: voices placed round the listener, reverb behind too
 	port_dspmix_mram_fn mram;
 	uint32_t fxBuffer[4];
 	uint32_t fxLength[4];
@@ -648,7 +649,7 @@ void render_voice(int vi, int n)
 		const double back = (v.amPan & 0x7F) / 127.0, gf = cos(back * M_PI / 2), gb = sin(back * M_PI / 2);
 		int32_t lc = (int32_t)(cur * gl), lt = (int32_t)(tgt * gl);
 		int32_t rc = (int32_t)(cur * gr), rt = (int32_t)(tgt * gr);
-		if (g.bedWanted && (v.height & 0x80)) {
+		if (g.enhanced && (v.height & 0x80)) {
 			// a sound effect whose place round Mario is known (surround): its own direction on the output's
 			// speakers. Pan gives left and right, the front/back byte ahead or behind, the height byte up.
 			const double x = pan * 2.0 - 1.0, y = cos(back * M_PI);
@@ -765,7 +766,7 @@ void prepare_fx(int n)
 						g.bus[b][k] += (window[k] * f.gainB) >> 15;
 				}
 				// with speakers behind, the room's reverb comes from behind too (and the sides)
-				if (g.bedWanted)
+				if (g.enhanced)
 					for (int k = 0; k < n; k++) {
 						const int32_t wa = a == 1 || a == 2 ? (window[k] * f.gainA) >> 15 : 0;
 						const int32_t wb = b == 1 || b == 2 ? (window[k] * f.gainB) >> 15 : 0;
@@ -855,6 +856,7 @@ extern "C" int port_dspmix_class_gain(int cls) { return (int)((int64_t)port_dspm
 // (NULL: silent); and whether the output plays them
 extern "C" void port_audio_bed(const int16_t* outA, const int16_t* bed, int n) __attribute__((weak));
 extern "C" int port_audio_bed_wanted(void) __attribute__((weak));
+extern "C" int port_surround_enhanced(void) __attribute__((weak)); // the Surround setting (ai.cpp)
 
 extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t master)
 {
@@ -865,6 +867,7 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 	for (int b = 0; b < PORT_BED_COUNT; b++)
 		memset(g.bed[b], 0, sizeof(int32_t) * n);
 	g.bedWanted = port_audio_bed_wanted && port_audio_bed_wanted();
+	g.enhanced  = g.bedWanted && (!port_surround_enhanced || port_surround_enhanced());
 	g.active = 0;
 	begin_class_gains();
 	prepare_fx(n);
