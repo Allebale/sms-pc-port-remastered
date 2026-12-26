@@ -3,10 +3,10 @@
 //
 // A device with spatial sound on still tells ordinary output (WASAPI, so SDL) it has two channels, and
 // plays what it gets as plain stereo: the game's surround option (its back pair, ai.cpp) never reached
-// the spatial renderer. Here the output is four static spatial audio objects (ISpatialAudioClient:
-// front left, front right, back left, back right) that the renderer places round the listener. The
-// samples come from ai.cpp's queue (port_audio_pull4, 32 kHz, four channels) and are resampled to the
-// objects' rate (usually 48 kHz).
+// the spatial renderer. Here the output is eleven static spatial audio objects (ISpatialAudioClient: a
+// 7.1.4 bed without its low-frequency channel: front left, right, centre, sides, backs, four above) that
+// the renderer places round the listener. The samples come from ai.cpp's queue (port_audio_pull, 32 kHz,
+// those eleven) and are resampled to the objects' rate (usually 48 kHz) through a windowed sinc.
 //
 // SMS_AUDIO_SPATIAL=0 keeps SDL. With spatial sound off (no dynamic objects offered), or anything here
 // failing, SDL is used as before.
@@ -19,11 +19,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <vector>
 
 extern "C" void port_log(const char* fmt, ...);
-// ai.cpp: `frames` frames of front left, front right, back left, back right (s16) from the queue
-extern "C" void port_audio_pull4(int16_t* out, int frames);
+// ai.cpp: `frames` frames of the eleven channels below (s16) from the queue
+extern "C" void port_audio_pull(int16_t* out, int frames);
 
 namespace {
 
@@ -45,8 +46,31 @@ struct Spatial {
 	char why[160];
 } s;
 
-const AudioObjectType kTypes[4] = {AudioObjectType_FrontLeft, AudioObjectType_FrontRight, AudioObjectType_BackLeft,
-                                   AudioObjectType_BackRight};
+// in ai.cpp's frame order: the front pair, then PORT_BED_* (dsp_mixer.h)
+const int kObjects = 11;
+const AudioObjectType kTypes[kObjects] = {AudioObjectType_FrontLeft, AudioObjectType_FrontRight, AudioObjectType_FrontCenter,
+                                          AudioObjectType_SideLeft, AudioObjectType_SideRight, AudioObjectType_BackLeft,
+                                          AudioObjectType_BackRight, AudioObjectType_TopFrontLeft, AudioObjectType_TopFrontRight,
+                                          AudioObjectType_TopBackLeft, AudioObjectType_TopBackRight};
+
+// The resampler: a windowed sinc (Blackman, 16 taps) at 64 phases, cut at the game's Nyquist frequency
+const int kTaps = 16, kPhases = 64;
+float g_sinc[kPhases + 1][kTaps];
+void build_sinc(double cut) // cut: of the input's rate (0.5 at most)
+{
+	for (int p = 0; p <= kPhases; p++) {
+		double sum = 0;
+		for (int t = 0; t < kTaps; t++) {
+			const double x = (t - (kTaps / 2 - 1)) - (double)p / kPhases; // distance from the point
+			const double s = x == 0 ? 2 * cut : sin(2 * M_PI * cut * x) / (M_PI * x);
+			const double w = 0.42 + 0.5 * cos(M_PI * x / (kTaps / 2)) + 0.08 * cos(2 * M_PI * x / (kTaps / 2));
+			g_sinc[p][t]   = (float)(s * (fabs(x) < kTaps / 2 ? w : 0));
+			sum += g_sinc[p][t];
+		}
+		for (int t = 0; t < kTaps; t++)
+			g_sinc[p][t] = (float)(g_sinc[p][t] / sum);
+	}
+}
 
 void fail(const char* what, HRESULT hr)
 {
@@ -102,7 +126,10 @@ DWORD WINAPI spatial_thread(LPVOID)
 	SpatialAudioObjectRenderStreamActivationParams p;
 	memset(&p, 0, sizeof p);
 	p.ObjectFormat            = fmt;
-	p.StaticObjectTypeMask    = (AudioObjectType)(kTypes[0] | kTypes[1] | kTypes[2] | kTypes[3]);
+	int mask = 0;
+	for (int i = 0; i < kObjects; i++)
+		mask |= kTypes[i];
+	p.StaticObjectTypeMask    = (AudioObjectType)mask;
 	p.MinDynamicObjectCount   = 0;
 	p.MaxDynamicObjectCount   = 0;
 	p.Category                = AudioCategory_GameEffects;
@@ -119,8 +146,8 @@ DWORD WINAPI spatial_thread(LPVOID)
 		fail("the spatial stream did not start", hr);
 		return 0;
 	}
-	ISpatialAudioObject* objects[4] = {NULL, NULL, NULL, NULL};
-	for (int i = 0; i < 4; i++) {
+	ISpatialAudioObject* objects[kObjects] = {NULL};
+	for (int i = 0; i < kObjects; i++) {
 		hr = stream->ActivateSpatialAudioObject(kTypes[i], &objects[i]);
 		if (FAILED(hr)) {
 			fail("a speaker object was refused", hr);
@@ -140,10 +167,11 @@ DWORD WINAPI spatial_thread(LPVOID)
 	s.ok = true;
 	SetEvent(s.ready);
 
-	// Linear resampling, the game's rate to the objects': each output frame between `cur` and `next`
+	// The game's rate to the objects': each output frame from the kTaps input frames round its point
 	const double step = (double)s.rate / (double)outRate;
-	double t          = 0.0;
-	int16_t cur[4] = {0, 0, 0, 0}, next[4] = {0, 0, 0, 0};
+	build_sinc(step < 1.0 ? 0.45 : 0.45 / step);
+	double t = 0.0;                                         // the point past hist[kTaps / 2 - 1]
+	std::vector<int16_t> hist((size_t)kTaps * kObjects, 0); // the last kTaps input frames, oldest first
 	std::vector<int16_t> in;
 	for (;;) {
 		if (WaitForSingleObject(event, 200) != WAIT_OBJECT_0)
@@ -151,28 +179,31 @@ DWORD WINAPI spatial_thread(LPVOID)
 		UINT32 avail = 0, frames = 0;
 		if (FAILED(stream->BeginUpdatingAudioObjects(&avail, &frames)))
 			break; // the device went away
-		BYTE* buf[4]  = {NULL, NULL, NULL, NULL};
-		UINT32 len[4] = {0, 0, 0, 0};
-		for (int i = 0; i < 4; i++)
+		BYTE* buf[kObjects]  = {NULL};
+		UINT32 len[kObjects] = {0};
+		for (int i = 0; i < kObjects; i++)
 			objects[i]->GetBuffer(&buf[i], &len[i]);
 		// the game's frames this update reaches past
 		const int need = (int)(t + frames * step);
-		in.resize((size_t)(need > 0 ? need : 1) * 4);
+		in.resize((size_t)(need > 0 ? need : 1) * kObjects);
 		if (need > 0)
-			port_audio_pull4(in.data(), need);
+			port_audio_pull(in.data(), need);
 		int used = 0;
 		for (UINT32 f = 0; f < frames; f++) {
-			while (t >= 1.0) {
-				memcpy(cur, next, sizeof cur);
+			while (t >= 1.0) { // the next input frame into the history
+				memmove(hist.data(), hist.data() + kObjects, (size_t)(kTaps - 1) * kObjects * 2);
 				if (used < need)
-					memcpy(next, &in[(size_t)used * 4], sizeof next);
+					memcpy(&hist[(size_t)(kTaps - 1) * kObjects], &in[(size_t)used * kObjects], kObjects * 2);
 				used++;
 				t -= 1.0;
 			}
-			for (int i = 0; i < 4; i++) {
-				const float v = (float)((cur[i] + (next[i] - cur[i]) * t) / 32768.0);
+			const float* k = g_sinc[(int)(t * kPhases + 0.5)];
+			for (int i = 0; i < kObjects; i++) {
+				float v = 0;
+				for (int tap = 0; tap < kTaps; tap++)
+					v += hist[(size_t)tap * kObjects + i] * k[tap];
 				if (buf[i] && (f + 1) * sizeof(float) <= len[i])
-					((float*)buf[i])[f] = v;
+					((float*)buf[i])[f] = v / 32768.0f;
 			}
 			t += step;
 		}
@@ -204,7 +235,7 @@ extern "C" int port_spatial_start(int rate)
 		port_log("[audio] spatial sound did not answer: SDL instead\n");
 		return 0;
 	}
-	port_log(s.ok ? "[audio] spatial sound output (Windows Sonic, Dolby Atmos or DTS): front and back speakers, %s\n"
+	port_log(s.ok ? "[audio] spatial sound output (Windows Sonic, Dolby Atmos or DTS): speakers round you and above, %s\n"
 	              : "[audio] no spatial sound output: %s; SDL instead\n",
 	         s.why);
 	return s.ok ? 1 : 0;

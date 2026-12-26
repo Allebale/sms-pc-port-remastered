@@ -31,7 +31,7 @@ struct Voice {
 	uint16_t done;             // 0x002 DSP sets when the voice has finished
 	uint16_t ratio;            // 0x004 Q12 resampling ratio (0x1000 = 1:1)
 	uint8_t volumeClass;       // 0x006 port tag, not the DSP's: PORT_DSPMIX_CLASS_* (written by TChannel::playLogicalChannel)
-	uint8_t pad007;            // 0x007
+	uint8_t height;            // 0x007 port tag: a sound effect's height above or below Mario, 0x80 | 1..127 (64 level), 0 none (decomp-patches zzz-audio-08)
 	uint16_t resetVpb;         // 0x008 set by playStart: (re)start decoding
 	uint16_t endReached;       // 0x00A DSP sets at the end of a one-shot wave
 	uint16_t pause;            // 0x00C useConstantSample (setPauseFlag)
@@ -172,6 +172,9 @@ struct State {
 	port_dspmix_aram_fn aram;
 	Decoder dec[64];
 	int32_t bus[kBuses][kMaxN];
+	// the surround output's other speakers (PORT_BED_*: centre, sides, backs, tops), past the front pair
+	int32_t bed[PORT_BED_COUNT][kMaxN];
+	bool bedWanted; // the output plays them (ai.cpp): voices placed round the listener, reverb behind too
 	port_dspmix_mram_fn mram;
 	uint32_t fxBuffer[4];
 	uint32_t fxLength[4];
@@ -538,6 +541,45 @@ void mix_slot(int32_t* bus, const int32_t* src, int n, int32_t cur, int32_t tgt,
 	}
 }
 
+// A direction's gains on the surround output's speakers (constant power): azimuth (radians, 0 ahead,
+// + right) between the two nearest ear-level speakers, and a part of it on the two nearest top ones by its
+// elevation (radians, + up). gains[0], [1]: front left, right; gains[2 + PORT_BED_*]: the others.
+void place(double az, double el, double* gains)
+{
+	for (int i = 0; i < 2 + PORT_BED_COUNT; i++)
+		gains[i] = 0.0;
+	const double d = M_PI / 180.0;
+	// the ear-level ring, round from ahead: centre, front right, side right, back right, back left, side
+	// left, front left (as 7.1 has them)
+	static const double ringAz[7] = {0, 30, 90, 150, 210, 270, 330};
+	static const int ringCh[7]    = {2 + PORT_BED_C, 1, 2 + PORT_BED_SR, 2 + PORT_BED_BR, 2 + PORT_BED_BL, 2 + PORT_BED_SL, 0};
+	static const double topAz[4]  = {45, 135, 225, 315};
+	static const int topCh[4]     = {2 + PORT_BED_TFR, 2 + PORT_BED_TBR, 2 + PORT_BED_TBL, 2 + PORT_BED_TFL};
+	double a = fmod(az / d, 360.0);
+	if (a < 0)
+		a += 360.0;
+	const double up = el > 0 ? sin(el) : 0.0, level = el > 0 ? cos(el) : 1.0;
+	for (int i = 0; i < 7; i++) {
+		const double a0 = ringAz[i], a1 = i + 1 < 7 ? ringAz[i + 1] : 360.0;
+		if (a >= a0 && a < a1) {
+			const double t = (a - a0) / (a1 - a0);
+			gains[ringCh[i]] += level * cos(t * M_PI / 2);
+			gains[ringCh[(i + 1) % 7]] += level * sin(t * M_PI / 2);
+			break;
+		}
+	}
+	if (up > 0.0) {
+		double b = a - 45.0;
+		if (b < 0)
+			b += 360.0;
+		const int i   = (int)(b / 90.0) % 4;
+		const double t = (b - i * 90.0) / 90.0;
+		gains[topCh[i]] += up * cos(t * M_PI / 2);
+		gains[topCh[(i + 1) % 4]] += up * sin(t * M_PI / 2);
+	}
+	(void)topAz;
+}
+
 void render_voice(int vi, int n)
 {
 	Voice& v   = g.voices[vi];
@@ -606,12 +648,26 @@ void render_voice(int vi, int n)
 		const double back = (v.amPan & 0x7F) / 127.0, gf = cos(back * M_PI / 2), gb = sin(back * M_PI / 2);
 		int32_t lc = (int32_t)(cur * gl), lt = (int32_t)(tgt * gl);
 		int32_t rc = (int32_t)(cur * gr), rt = (int32_t)(tgt * gr);
-		if (gb > 0.0) {
-			mix_slot(g.bus[8], src, n, (int32_t)(lc * gb), (int32_t)(lt * gb), 15);
-			mix_slot(g.bus[9], src, n, (int32_t)(rc * gb), (int32_t)(rt * gb), 15);
+		if (g.bedWanted && (v.height & 0x80)) {
+			// a sound effect whose place round Mario is known (surround): its own direction on the output's
+			// speakers. Pan gives left and right, the front/back byte ahead or behind, the height byte up.
+			const double x = pan * 2.0 - 1.0, y = cos(back * M_PI);
+			const double az = atan2(x, y), el = (((int)(v.height & 0x7F)) - 64) / 63.0 * (M_PI / 2);
+			double gains[2 + PORT_BED_COUNT];
+			place(az, el, gains);
+			mix_slot(g.bus[1], src, n, (int32_t)(cur * gains[0]), (int32_t)(tgt * gains[0]), 15);
+			mix_slot(g.bus[2], src, n, (int32_t)(cur * gains[1]), (int32_t)(tgt * gains[1]), 15);
+			for (int c = 0; c < PORT_BED_COUNT; c++)
+				if (gains[2 + c] > 0.001)
+					mix_slot(g.bed[c], src, n, (int32_t)(cur * gains[2 + c]), (int32_t)(tgt * gains[2 + c]), 15);
+		} else {
+			if (gb > 0.0) {
+				mix_slot(g.bus[8], src, n, (int32_t)(lc * gb), (int32_t)(lt * gb), 15);
+				mix_slot(g.bus[9], src, n, (int32_t)(rc * gb), (int32_t)(rt * gb), 15);
+			}
+			mix_slot(g.bus[1], src, n, (int32_t)(lc * gf), (int32_t)(lt * gf), 15);
+			mix_slot(g.bus[2], src, n, (int32_t)(rc * gf), (int32_t)(rt * gf), 15);
 		}
-		mix_slot(g.bus[1], src, n, (int32_t)(lc * gf), (int32_t)(lt * gf), 15);
-		mix_slot(g.bus[2], src, n, (int32_t)(rc * gf), (int32_t)(rt * gf), 15);
 		mix_slot(g.bus[5], src, n, (int32_t)(lc * fx), (int32_t)(lt * fx), 15);
 		mix_slot(g.bus[6], src, n, (int32_t)(rc * fx), (int32_t)(rt * fx), 15);
 		v.amVolCurrent = (uint16_t)tgt;
@@ -708,6 +764,15 @@ void prepare_fx(int n)
 					if (b)
 						g.bus[b][k] += (window[k] * f.gainB) >> 15;
 				}
+				// with speakers behind, the room's reverb comes from behind too (and the sides)
+				if (g.bedWanted)
+					for (int k = 0; k < n; k++) {
+						const int32_t wa = a == 1 || a == 2 ? (window[k] * f.gainA) >> 15 : 0;
+						const int32_t wb = b == 1 || b == 2 ? (window[k] * f.gainB) >> 15 : 0;
+						const int32_t l = (a == 1 ? wa : 0) + (b == 1 ? wb : 0), r = (a == 2 ? wa : 0) + (b == 2 ? wb : 0);
+						g.bed[PORT_BED_BL][k] += l * 7 / 10, g.bed[PORT_BED_BR][k] += r * 7 / 10;
+						g.bed[PORT_BED_SL][k] += l / 2, g.bed[PORT_BED_SR][k] += r / 2;
+					}
 			}
 		}
 		memcpy(g.bus[3 + i], window, sizeof(int32_t) * n);
@@ -786,8 +851,10 @@ extern "C" int port_dspmix_class_percent(int cls)
 
 extern "C" int port_dspmix_class_gain(int cls) { return (int)((int64_t)port_dspmix_class_percent(cls) * kUnityGain / 100); }
 
-// ai.cpp: the back pair of each subframe, by where its front left went (NULL, NULL: silent)
-extern "C" void port_audio_rear(const int16_t* outA, const int16_t* rl, const int16_t* rr, int n) __attribute__((weak));
+// ai.cpp: the other speakers of each subframe (PORT_BED_COUNT a sample), by where its front left went
+// (NULL: silent); and whether the output plays them
+extern "C" void port_audio_bed(const int16_t* outA, const int16_t* bed, int n) __attribute__((weak));
+extern "C" int port_audio_bed_wanted(void) __attribute__((weak));
 
 extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t master)
 {
@@ -795,6 +862,9 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 		n = kMaxN;
 	for (int b = 0; b < kBuses; b++)
 		memset(g.bus[b], 0, sizeof(int32_t) * n);
+	for (int b = 0; b < PORT_BED_COUNT; b++)
+		memset(g.bed[b], 0, sizeof(int32_t) * n);
+	g.bedWanted = port_audio_bed_wanted && port_audio_bed_wanted();
 	g.active = 0;
 	begin_class_gains();
 	prepare_fx(n);
@@ -831,18 +901,23 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 		outA[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[1][k] * master) >> g.masterShift));
 		outB[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[2][k] * master) >> g.masterShift));
 	}
-	// The back pair (surround: bus 8 left, bus 9 right, and 0x0CA0, bus 7, which Dolphin names back
-	// right): the GameCube matrixed it into its stereo pair for a Pro Logic II receiver; here it goes to
-	// the output's back speakers (ai.cpp), or folded into the front on a stereo one.
-	if (port_audio_rear) {
-		int16_t rl[kMaxN], rr[kMaxN];
+	// The other speakers (surround): the bed the placed voices and the reverb went to, and the back pair the
+	// game's own mix sends (bus 8 left; 9 and 0x0CA0, bus 7, right). The GameCube matrixed its back pair
+	// into its stereo pair for a Pro Logic II receiver; here they go to the output's speakers (ai.cpp), or
+	// are folded into the front on a stereo one.
+	if (port_audio_bed) {
+		int16_t bed[PORT_BED_COUNT * kMaxN];
 		bool any = false;
 		for (int k = 0; k < n; k++) {
-			rl[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[8][k] * master) >> g.masterShift));
-			rr[k] = (int16_t)sat16((int32_t)(((int64_t)(g.bus[9][k] + g.bus[7][k]) * master) >> g.masterShift));
-			any   = any || rl[k] || rr[k];
+			g.bed[PORT_BED_BL][k] += g.bus[8][k];
+			g.bed[PORT_BED_BR][k] += g.bus[9][k] + g.bus[7][k];
+			for (int c = 0; c < PORT_BED_COUNT; c++) {
+				const int16_t v       = (int16_t)sat16((int32_t)(((int64_t)g.bed[c][k] * master) >> g.masterShift));
+				bed[k * PORT_BED_COUNT + c] = v;
+				any = any || v;
+			}
 		}
-		port_audio_rear(outA, any ? rl : NULL, any ? rr : NULL, n); // (kept with this subframe's front output)
+		port_audio_bed(outA, any ? bed : NULL, n); // (kept with this subframe's front output)
 	}
 }
 
