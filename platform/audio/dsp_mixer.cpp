@@ -175,7 +175,13 @@ struct State {
 	// the surround output's other speakers (PORT_BED_*: centre, sides, backs, tops), past the front pair
 	int32_t bed[PORT_BED_COUNT][kMaxN];
 	bool bedWanted; // the output plays them (ai.cpp)
-	bool enhanced;  // and the Surround setting is Enhanced: voices placed round the listener, reverb behind too
+	bool enhanced;  // and the Surround setting is Enhanced or Atmos: voices placed round the listener, reverb behind too
+	// Atmos (the Surround setting, with Windows' spatial sound): each placed voice kept apart, with its
+	// direction, for an object of its own (ai.cpp, spatial_win.cpp)
+	bool atmos;
+	int32_t obj[PORT_OBJECTS][kMaxN];
+	uint16_t objPos[PORT_OBJECTS]; // az << 8 | el (0 none), as port_audio_objects has it
+	uint64_t objOn;
 	port_dspmix_mram_fn mram;
 	uint32_t fxBuffer[4];
 	uint32_t fxLength[4];
@@ -654,6 +660,16 @@ void render_voice(int vi, int n)
 			// speakers. Pan gives left and right, the front/back byte ahead or behind, the height byte up.
 			const double x = pan * 2.0 - 1.0, y = cos(back * M_PI);
 			const double az = atan2(x, y), el = (((int)(v.height & 0x7F)) - 64) / 63.0 * (M_PI / 2);
+			if (g.atmos && vi < PORT_OBJECTS) { // its own object: the whole voice, and where it is
+				mix_slot(g.obj[vi], src, n, cur, tgt, 15);
+				double a = fmod(az / (2 * M_PI), 1.0);
+				if (a < 0)
+					a += 1.0;
+				const int ab = (int)(a * 256.0) & 0xFF, eb = 1 + (int)((el / M_PI + 0.5) * 254.0);
+				g.objPos[vi] = (uint16_t)(ab << 8 | (eb < 1 ? 1 : eb > 255 ? 255 : eb));
+				g.objOn |= 1ull << vi;
+				goto sent;
+			}
 			double gains[2 + PORT_BED_COUNT];
 			place(az, el, gains);
 			mix_slot(g.bus[1], src, n, (int32_t)(cur * gains[0]), (int32_t)(tgt * gains[0]), 15);
@@ -669,6 +685,7 @@ void render_voice(int vi, int n)
 			mix_slot(g.bus[1], src, n, (int32_t)(lc * gf), (int32_t)(lt * gf), 15);
 			mix_slot(g.bus[2], src, n, (int32_t)(rc * gf), (int32_t)(rt * gf), 15);
 		}
+	sent:
 		mix_slot(g.bus[5], src, n, (int32_t)(lc * fx), (int32_t)(lt * fx), 15);
 		mix_slot(g.bus[6], src, n, (int32_t)(rc * fx), (int32_t)(rt * fx), 15);
 		v.amVolCurrent = (uint16_t)tgt;
@@ -857,6 +874,10 @@ extern "C" int port_dspmix_class_gain(int cls) { return (int)((int64_t)port_dspm
 extern "C" void port_audio_bed(const int16_t* outA, const int16_t* bed, int n) __attribute__((weak));
 extern "C" int port_audio_bed_wanted(void) __attribute__((weak));
 extern "C" int port_surround_enhanced(void) __attribute__((weak)); // the Surround setting (ai.cpp)
+// ai.cpp: the Atmos setting's voices of a subframe (n samples each, `on` the ones there), and whether wanted
+extern "C" void port_audio_objects(const int16_t* outA, const int16_t* samples, const uint16_t* pos, uint64_t on, int n)
+    __attribute__((weak));
+extern "C" int port_audio_objects_wanted(void) __attribute__((weak));
 
 extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t master)
 {
@@ -868,6 +889,14 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 		memset(g.bed[b], 0, sizeof(int32_t) * n);
 	g.bedWanted = port_audio_bed_wanted && port_audio_bed_wanted();
 	g.enhanced  = g.bedWanted && (!port_surround_enhanced || port_surround_enhanced());
+	g.atmos     = g.enhanced && port_audio_objects && port_audio_objects_wanted && port_audio_objects_wanted();
+	if (g.atmos) {
+		for (int o = 0; o < PORT_OBJECTS; o++)
+			if (g.objOn & (1ull << o))
+				memset(g.obj[o], 0, sizeof(int32_t) * n);
+		g.objOn = 0;
+		memset(g.objPos, 0, sizeof g.objPos);
+	}
 	g.active = 0;
 	begin_class_gains();
 	prepare_fx(n);
@@ -921,6 +950,14 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 			}
 		}
 		port_audio_bed(outA, any ? bed : NULL, n); // (kept with this subframe's front output)
+	}
+	if (g.atmos) { // each placed voice, apart (none this subframe: an empty set, so its block has none)
+		static int16_t objs[PORT_OBJECTS * kMaxN];
+		for (int o = 0; o < PORT_OBJECTS; o++)
+			if (g.objOn & (1ull << o))
+				for (int k = 0; k < n; k++)
+					objs[o * n + k] = (int16_t)sat16((int32_t)(((int64_t)g.obj[o][k] * master) >> g.masterShift));
+		port_audio_objects(outA, objs, g.objPos, g.objOn, n);
 	}
 }
 
