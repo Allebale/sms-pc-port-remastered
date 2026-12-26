@@ -559,7 +559,7 @@ void mix_slot(int32_t* bus, const int32_t* src, int n, int32_t cur, int32_t tgt,
 // elevation (radians, + up). gains[0], [1]: front left, right; gains[2 + PORT_BED_*]: the others.
 // ai.cpp: Surround Enhanced and Atmos's strengths in percent (0 music spread, 1 walls, 2 Doppler, 3 room echo)
 extern "C" int port_surround_strength(int which) __attribute__((weak));
-static double strength(int which) { return port_surround_strength ? port_surround_strength(which) / 100.0 : (which == 0 ? 0.0 : 1.0); }
+static double strength(int which) { return port_surround_strength ? port_surround_strength(which) / 100.0 : (which == 0 ? 0.75 : 1.0); }
 
 // The Dynamic Range setting: a compressor over the whole output (every speaker and Atmos object, one gain),
 // so loud sounds come down and, with its make-up gain, quiet ones up. Its level is the subframe's power
