@@ -561,6 +561,38 @@ void mix_slot(int32_t* bus, const int32_t* src, int n, int32_t cur, int32_t tgt,
 extern "C" int port_surround_strength(int which) __attribute__((weak));
 static double strength(int which) { return port_surround_strength ? port_surround_strength(which) / 100.0 : (which == 0 ? 0.5 : 1.0); }
 
+// The Dynamic Range setting: a compressor over the whole output (every speaker and Atmos object, one gain),
+// so loud sounds come down and, with its make-up gain, quiet ones up. Its level is the subframe's power
+// over all of them (2.5 ms), eased in quickly (5 ms) and out slowly (250 ms); a peak never past full.
+struct DynamicRange {
+	float thresholdDb, ratio, makeupDb;
+};
+static const DynamicRange kDynamicRange[5] = {
+	{0, 1, 0},          // Maximum: the game's own
+	{-18, 1.5f, 2.0f},  // Wide
+	{-22, 2.0f, 4.0f},  // Medium
+	{-26, 3.0f, 7.0f},  // Narrow
+	{-30, 5.0f, 10.0f}, // Midnight
+};
+static float g_drLevelDb = -90.0f, g_drGain = 1.0f;
+static void compress(int n, int32_t master);
+
+// ai.cpp: the Dynamic Range setting (0 Maximum, the game's own; 1 Wide, 2 Medium, 3 Narrow, 4 Midnight) and
+// the Azimuth setting (degrees a sound at Mario's side is placed at, 30 to 90; 90 the game's)
+extern "C" int port_audio_dynamic_range(void) __attribute__((weak));
+extern "C" int port_audio_azimuth(void) __attribute__((weak));
+
+// A placed sound's direction with the Azimuth setting: the front half (to the sides) narrowed to `azimuth`
+// degrees each way, the back half stretched to meet behind
+static double azimuth_turn(double az)
+{
+	const int set = port_audio_azimuth ? port_audio_azimuth() : 90;
+	if (set >= 90 || set <= 0)
+		return az;
+	const double A = set * M_PI / 180.0, a = fabs(az), sgn = az < 0 ? -1.0 : 1.0;
+	return sgn * (a <= M_PI / 2 ? a * (A / (M_PI / 2)) : A + (a - M_PI / 2) * ((M_PI - A) / (M_PI / 2)));
+}
+
 // How enclosed the room round Mario is, 0 open air to 1 a cave (MSHandle, zzz-audio-08): the reverb's
 // send in Surround Enhanced/Atmos is scaled by it, softer in the open, more in caves and rooms
 static std::atomic<float> g_room{-1.0f};
@@ -732,7 +764,7 @@ void render_voice(int vi, int n)
 			// a sound effect whose place round Mario is known (surround): its own direction on the output's
 			// speakers. Pan gives left and right, the front/back byte ahead or behind, the height byte up.
 			const double x = pan * 2.0 - 1.0, y = cos(back * M_PI);
-			const double az = atan2(x, y), el = (((int)(v.height & 0x7F)) - 64) / 63.0 * (M_PI / 2);
+			const double az = azimuth_turn(atan2(x, y)), el = (((int)(v.height & 0x7F)) - 64) / 63.0 * (M_PI / 2);
 			const double w = v.width / 255.0;
 			if (g.atmos && vi < PORT_OBJECTS && w < 0.35) { // its own object (a wide one stays spread): the whole voice, and where it is
 				mix_slot(g.obj[vi], dry, n, cur, tgt, 15);
@@ -902,6 +934,66 @@ void finish_fx(int n)
 	}
 }
 
+
+static void compress(int n, int32_t master)
+{
+	int mode = port_audio_dynamic_range ? port_audio_dynamic_range() : 0;
+	mode     = mode < 0 ? 0 : mode > 4 ? 4 : mode;
+	if (mode == 0 && g_drGain == 1.0f)
+		return;
+	// the subframe's power and peak over everything heard, as the output has it (full is 1)
+	const double scale = (double)master / (double)(1 << g.masterShift) / 32768.0;
+	double power = 0, peak = 0;
+	auto look    = [&](const int32_t* b) {
+		for (int k = 0; k < n; k++) {
+			const double x = b[k] * scale;
+			power += x * x;
+			peak = fabs(x) > peak ? fabs(x) : peak;
+		}
+	};
+	look(g.bus[1]), look(g.bus[2]);
+	if (g.bedWanted) {
+		look(g.bus[7]), look(g.bus[8]), look(g.bus[9]);
+		for (int c = 0; c < PORT_BED_COUNT; c++)
+			look(g.bed[c]);
+	}
+	if (g.atmos)
+		for (int o = 0; o < PORT_OBJECTS; o++)
+			if (g.objOn & (1ull << o))
+				look(g.obj[o]);
+	float want = 1.0f;
+	if (mode > 0) {
+		const DynamicRange& d = kDynamicRange[mode];
+		const float level     = (float)(10.0 * log10(power / n + 1e-12));
+		const float dt        = n / 32000.0f;
+		const float k         = 1.0f - expf(-dt / (level > g_drLevelDb ? 0.005f : 0.25f));
+		g_drLevelDb += (level - g_drLevelDb) * k;
+		const float over = g_drLevelDb - d.thresholdDb;
+		const float cut  = over > 0 ? over * (1.0f - 1.0f / d.ratio) : 0.0f;
+		want             = powf(10.0f, (d.makeupDb - cut) / 20.0f);
+	}
+	if (mode > 0 && peak * want > 0.98) // no peak past full
+		want = (float)(0.98 / peak);
+	const float from = g_drGain, to = want;
+	g_drGain         = want;
+	if (fabsf(from - 1.0f) < 1e-4f && fabsf(to - 1.0f) < 1e-4f)
+		return;
+	auto apply = [&](int32_t* b) {
+		for (int k = 0; k < n; k++)
+			b[k] = (int32_t)(b[k] * (from + (to - from) * (k + 1) / n));
+	};
+	apply(g.bus[1]), apply(g.bus[2]);
+	if (g.bedWanted) {
+		apply(g.bus[7]), apply(g.bus[8]), apply(g.bus[9]);
+		for (int c = 0; c < PORT_BED_COUNT; c++)
+			apply(g.bed[c]);
+	}
+	if (g.atmos)
+		for (int o = 0; o < PORT_OBJECTS; o++)
+			if (g.objOn & (1ull << o))
+				apply(g.obj[o]);
+}
+
 } // namespace
 
 extern "C" void port_dspmix_setup(uint32_t nvoices, void* voices, const uint32_t* res_filter,
@@ -1016,6 +1108,7 @@ extern "C" void port_dspmix_render(int16_t* outA, int16_t* outB, int n, uint16_t
 		        g.traceTick, g.active, en, stop, silent);
 	}
 	finish_fx(n);
+	compress(n, master);
 	for (int k = 0; k < n; k++) {
 		outA[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[1][k] * master) >> g.masterShift));
 		outB[k] = (int16_t)sat16((int32_t)(((int64_t)g.bus[2][k] * master) >> g.masterShift));
