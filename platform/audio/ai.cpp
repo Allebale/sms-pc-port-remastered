@@ -112,7 +112,8 @@ struct Ai {
 	size_t head, count;
 	bool sdl;
 	bool fed; // a block has reached the FIFO
-	s16 last[2 + PORT_BED_COUNT]; // the last frame played (front pair, then PORT_BED_*)
+	s16 last[2 + PORT_BED_COUNT + 2 * PORT_OBJECTS]; // the last frame played (as the FIFO's frame)
+	int frameW; // the FIFO's frame: kFrame, or kWide with the Atmos setting's voices (spatial_win.cpp)
 	// Blocks queued beyond kBaseBlocks, added when the output ran dry and
 	// given back one at a time after kRate * 30 frames without (sdl_callback).
 	std::atomic<int> extra;
@@ -135,6 +136,9 @@ struct Ai {
 		const int16_t* at;
 		int n;
 		int16_t lr[PORT_BED_COUNT * 128];
+		uint64_t objOn;              // the Atmos setting's voices there (port_audio_objects)
+		uint16_t pos[PORT_OBJECTS];  // and where each is (az << 8 | el)
+		int16_t obj[PORT_OBJECTS * 128];
 	};
 	Rear rear[64];
 	int rearNext;
@@ -143,12 +147,18 @@ struct Ai {
 		const int16_t* dac;
 		int frames;          // its other speakers (0: none or played), copied as its front was
 		int16_t lr[PORT_BED_COUNT * 1024];
+		uint64_t objOn[16];               // by 80-frame piece (a subframe): its voices
+		uint16_t pos[16][PORT_OBJECTS];   // and where each is
+		int16_t obj[PORT_OBJECTS * 1024]; // voice by voice
 	};
 	Dac dacs[8];
 	int dacNext;
 	bool rearHeard; // for the log
 	std::atomic<int> surround; // the Surround setting: 0 Original (the GameCube's), 1 Enhanced (round Mario)
 	std::vector<int16_t> back; // a block's other speakers
+	std::vector<int16_t> objBack; // its voices (frames each, voice by voice)
+	uint64_t onBack[16];
+	uint16_t posBack[16][PORT_OBJECTS];
 };
 // Never destroyed: exit() (Quit, closing the window) runs while SDL's audio
 // thread and the game's threads still use it, and a destroyed mutex threw
@@ -156,7 +166,9 @@ struct Ai {
 Ai& g = *new Ai();
 
 const int kFrame = 2 + PORT_BED_COUNT; // the FIFO's frame: front left, front right, then PORT_BED_*
-size_t fifo_cap() { return g.fifo.size() / kFrame; }
+// with the Atmos setting's voices: then PORT_OBJECTS samples and PORT_OBJECTS places (az << 8 | el, 0 none)
+const int kWide = kFrame + 2 * PORT_OBJECTS;
+size_t fifo_cap() { return g.fifo.size() / (size_t)g.frameW; }
 
 int16_t clip16(int32_t v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }
 
@@ -170,6 +182,11 @@ void layout(const s16* f, int16_t* out, int ch, int volume)
 	const int32_t tbl = f[2 + PORT_BED_TBL], tbr = f[2 + PORT_BED_TBR];
 	int32_t o[11] = {0};
 	switch (ch) {
+	case kWide: // spatial_win.cpp's frame: the samples at `volume`, the places as they are
+		for (int i = 0; i < kFrame + PORT_OBJECTS; i++)
+			out[i] = clip16((f[i] * volume) >> 8);
+		memcpy(out + kFrame + PORT_OBJECTS, f + kFrame + PORT_OBJECTS, PORT_OBJECTS * 2);
+		return;
 	case 11:
 		for (int i = 0; i < 11; i++)
 			o[i] = f[i];
@@ -254,7 +271,7 @@ void sdl_callback(void*, uint8_t* stream, int len)
 		size_t dry = 0;
 		for (size_t i = 0; i < frames; i++) {
 			if (g.count) {
-				memcpy(g.last, &g.fifo[g.head * kFrame], sizeof g.last);
+				memcpy(g.last, &g.fifo[g.head * g.frameW], (size_t)g.frameW * 2);
 				size_t consumed = std::min(g.count, (size_t)speed);
 				g.head = (g.head + consumed) % cap;
 				g.count -= consumed;
@@ -575,9 +592,10 @@ void init_output()
 		port_log("[audio] master volume %d%%\n", (g.volume * 100 + 128) / 256);
 	init_class_volume("SMS_MUSIC_VOLUME", PORT_DSPMIX_CLASS_MUSIC, "music");
 	init_class_volume("SMS_SFX_VOLUME", PORT_DSPMIX_CLASS_SFX, "SFX");
-	g.fifo.assign(32768 * kFrame, 0);
+	g.frameW = kFrame;
+	g.fifo.assign(32768 * kWide, 0);
 	e          = getenv("SMS_SURROUND");
-	g.surround = e && (strcmp(e, "original") == 0 || strcmp(e, "0") == 0) ? 0 : 1;
+	g.surround = e && (strcmp(e, "original") == 0 || strcmp(e, "0") == 0) ? 0 : e && (strcmp(e, "atmos") == 0 || strcmp(e, "2") == 0) ? 2 : 1;
 	g.chans = 2;
 	memset(g.rear, 0, sizeof g.rear);
 	memset(g.dacs, 0, sizeof g.dacs);
@@ -608,8 +626,9 @@ void init_output()
 	// Windows' spatial sound (Atmos, Sonic, DTS) on for the device: the game's own four speakers to it
 	// (spatial_win.cpp), so the surround option's back pair is placed behind; else SDL
 	if (g.output && wantSdl && port_spatial_start((int)kRate)) {
-		g.chans = kFrame; // its 11 objects
-		g.sdl   = true;
+		g.chans  = kWide; // its 11 objects, and the Atmos setting's voices
+		g.frameW = kWide;
+		g.sdl    = true;
 	} else
 #endif
 		g.sdl = g.output && wantSdl && open_sdl();
@@ -640,11 +659,21 @@ void dma_block()
 		port_clip_mix(g.mix.data(), frames, kRate);
 		// the other speakers copied with this block's front (port_audio_dac_source), played once
 		g.back.assign(frames * PORT_BED_COUNT, 0);
+		memset(g.onBack, 0, sizeof g.onBack);
 		{
 			std::lock_guard<std::mutex> lk(g.rearMu);
 			for (Ai::Dac& d : g.dacs)
 				if (d.dac == src && d.frames) {
 					memcpy(g.back.data(), d.lr, std::min(frames, (size_t)d.frames) * PORT_BED_COUNT * 2);
+					if (g.frameW == kWide) {
+						g.objBack.assign(frames * PORT_OBJECTS, 0);
+						const size_t take = std::min(frames, (size_t)d.frames);
+						for (int v = 0; v < PORT_OBJECTS; v++)
+							memcpy(&g.objBack[(size_t)v * frames], &d.obj[v * 1024], take * 2);
+						memcpy(g.onBack, d.objOn, sizeof g.onBack);
+						memcpy(g.posBack, d.pos, sizeof g.posBack);
+						memset(d.objOn, 0, sizeof d.objOn);
+					}
 					d.frames = 0;
 				}
 		}
@@ -670,11 +699,19 @@ void dma_block()
 			size_t cap = fifo_cap();
 			for (size_t i = 0; i < frames && g.count < cap; i++) {
 				size_t p          = (g.head + g.count) % cap;
-				int16_t* w        = &g.fifo[p * kFrame];
+				int16_t* w        = &g.fifo[p * g.frameW];
 				w[0]              = g.mix[i * 2];
 				w[1]              = g.mix[i * 2 + 1];
 				for (int c = 0; c < PORT_BED_COUNT; c++)
 					w[2 + c] = g.chans >= 4 ? g.back[i * PORT_BED_COUNT + c] : 0;
+				if (g.frameW == kWide) { // the Atmos setting's voices, and where each is
+					const size_t piece = std::min<size_t>(i / 80, 15);
+					for (int v = 0; v < PORT_OBJECTS; v++) {
+						const bool on            = (g.onBack[piece] >> v) & 1;
+						w[kFrame + v]            = on ? g.objBack[(size_t)v * frames + i] : 0;
+						w[kFrame + PORT_OBJECTS + v] = on ? (int16_t)g.posBack[piece][v] : 0;
+					}
+				}
 				g.count++;
 			}
 		}
@@ -685,12 +722,12 @@ void dma_block()
 
 } // namespace
 
-// spatial_win.cpp's output: `frames` frames of its 11 objects (front pair, then PORT_BED_*), as SDL's
-// callback gives them (g.chans is 11 then)
+// spatial_win.cpp's output: `frames` frames of its 11 objects (front pair, then PORT_BED_*), then the
+// Atmos setting's voices and their places (kWide a frame), as SDL's callback gives them
 extern "C" void port_audio_pull(int16_t* out, int frames)
 {
 	if (frames > 0)
-		sdl_callback(NULL, (uint8_t*)out, frames * kFrame * 2);
+		sdl_callback(NULL, (uint8_t*)out, frames * g.frameW * 2);
 }
 
 // The DSP mixer asks: are the other speakers played (else voices keep the game's front and back pairs)?
@@ -699,7 +736,10 @@ extern "C" int port_audio_bed_wanted(void) { return g.chans >= 4; }
 // The Surround setting (SMS_SURROUND, surround in settings.txt): 1 Enhanced, sounds heard from Mario
 // (MSHandle, decomp-patches audio-07) and placed round him with their height, reverb behind too; 0
 // Original, the GameCube's front and back from the camera.
-extern "C" int port_surround_enhanced(void) { return g.surround.load(std::memory_order_relaxed); }
+extern "C" int port_surround_enhanced(void) { return g.surround.load(std::memory_order_relaxed) >= 1; }
+
+// Atmos: each placed voice an object of its own (Windows' spatial sound, spatial_win.cpp)
+extern "C" int port_audio_objects_wanted(void) { return g.frameW == kWide && g.surround.load(std::memory_order_relaxed) == 2; }
 
 // The DSP mixer's other speakers (PORT_BED_COUNT a sample) of a subframe whose front left it wrote at
 // `outA` (NULL: silent), kept for the DAC block that carries that DSP frame (port_audio_dac_source)
@@ -717,6 +757,7 @@ extern "C" void port_audio_bed(const int16_t* outA, const int16_t* bed, int n)
 		g.rearNext = (g.rearNext + 1) % (int)(sizeof g.rear / sizeof g.rear[0]);
 	}
 	r->at = outA, r->n = n;
+	r->objOn = 0; // (port_audio_objects comes after, for this subframe)
 	if (bed)
 		memcpy(r->lr, bed, (size_t)n * PORT_BED_COUNT * 2);
 	else
@@ -726,6 +767,24 @@ extern "C" void port_audio_bed(const int16_t* outA, const int16_t* bed, int n)
 		port_log("[audio] surround: the game sends sounds round the listener (%s)\n",
 		         g.chans >= 4 ? "played on the speakers round you" : "a stereo output: folded into the front");
 	}
+}
+
+// The Atmos setting's voices of the subframe whose front left the DSP wrote at `outA` (after its
+// port_audio_bed): kept with it for its DAC block
+extern "C" void port_audio_objects(const int16_t* outA, const int16_t* samples, const uint16_t* pos, uint64_t on, int n)
+{
+	if (n <= 0 || n > 128 || !outA)
+		return;
+	std::lock_guard<std::mutex> lk(g.rearMu);
+	for (Ai::Rear& e : g.rear)
+		if (e.at == outA) {
+			e.objOn = on;
+			memcpy(e.pos, pos, sizeof e.pos);
+			for (int v = 0; v < PORT_OBJECTS; v++)
+				if ((on >> v) & 1)
+					memcpy(&e.obj[v * 128], &samples[v * n], (size_t)n * 2);
+			return;
+		}
 }
 
 // JASAiCtrl's vframeWork (decomp-patches/audio-06): DAC block `dac` was just filled from the DSP frame
@@ -748,6 +807,9 @@ extern "C" void port_audio_dac_source(const int16_t* dac, const int16_t* dspLeft
 	}
 	d->dac = dac;
 	memset(d->lr, 0, (size_t)frames * PORT_BED_COUNT * 2);
+	memset(d->objOn, 0, sizeof d->objOn);
+	for (int v = 0; v < PORT_OBJECTS; v++)
+		memset(&d->obj[v * 1024], 0, (size_t)frames * 2);
 	for (int i = 0; i < frames;) {
 		const int16_t* p = dspLeft + i;
 		Ai::Rear* r      = NULL;
@@ -761,6 +823,14 @@ extern "C" void port_audio_dac_source(const int16_t* dac, const int16_t* dspLeft
 		const int from = (int)(p - r->at);
 		const int take = std::min(r->n - from, frames - i);
 		memcpy(&d->lr[i * PORT_BED_COUNT], &r->lr[from * PORT_BED_COUNT], (size_t)take * PORT_BED_COUNT * 2);
+		if (r->objOn) { // the Atmos setting's voices: by piece (a subframe), where each is
+			const int piece = std::min(i / 80, 15);
+			d->objOn[piece] |= r->objOn;
+			memcpy(d->pos[piece], r->pos, sizeof r->pos);
+			for (int v = 0; v < PORT_OBJECTS; v++)
+				if ((r->objOn >> v) & 1)
+					memcpy(&d->obj[v * 1024 + i], &r->obj[v * 128 + from], (size_t)take * 2);
+		}
 		if (from + take >= r->n)
 			r->at = NULL; // taken: a DSP frame played again (the DSP behind) has none
 		i += take;
@@ -946,13 +1016,13 @@ const char* music_name(int i) { return percent_name(class_list(PORT_DSPMIX_CLASS
 int music_get() { return class_get(PORT_DSPMIX_CLASS_MUSIC); }
 int music_set(int i) { return class_set(PORT_DSPMIX_CLASS_MUSIC, i); }
 
-const char* const kSurroundNames[] = {"Original", "Enhanced"};
-int surround_count() { return 2; }
-const char* surround_name(int i) { return kSurroundNames[i <= 0 ? 0 : 1]; }
-int surround_get() { return g.surround.load() ? 1 : 0; }
+const char* const kSurroundNames[] = {"Original", "Enhanced", "Atmos"};
+int surround_count() { return 3; }
+const char* surround_name(int i) { return kSurroundNames[i <= 0 ? 0 : i >= 2 ? 2 : 1]; }
+int surround_get() { return g.surround.load(); }
 int surround_set(int i)
 {
-	g.surround.store(i ? 1 : 0);
+	g.surround.store(i <= 0 ? 0 : i >= 2 ? 2 : 1);
 	return 1;
 }
 
@@ -971,7 +1041,7 @@ const PortSetting kAudioSettings[] = {
 	  "How loud sound effects are, Mario's voice included. 0 is silent, 100 is full.", 0, class_available, sfx_count,
 	  sfx_name, sfx_get, sfx_set },
 	{ "surround", PORT_SETTINGS_PAGE_GAMEPLAY, 36, "Surround",
-	  "With Surround in the Options, Original as the GameCube or Enhanced round Mario", 0, class_available,
+	  "With Surround in the Options. Atmos needs Windows spatial sound, else Enhanced", 0, class_available,
 	  surround_count, surround_name, surround_get, surround_set },
 };
 
