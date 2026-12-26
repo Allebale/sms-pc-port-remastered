@@ -856,7 +856,7 @@ static const struct {
 	{ "present_filter", "SMS_PRESENT_FILTER" }, // bilinear, sharp, nearest, fsr or nis
 	{ "fsr_mode", "SMS_FSR_MODE" }, // with fsr or nis: native, quality, balanced, performance or ultraperformance
 	{ "surround", "SMS_SURROUND" }, // with Surround in the game's options: enhanced (default), atmos or original
-	{ "surround_music", "SMS_SURROUND_MUSIC" },    // Surround Enhanced/Atmos: the music's spread, percent (50)
+	{ "surround_music", "SMS_SURROUND_MUSIC" },    // Surround Enhanced/Atmos: the music's spread, percent (0, Off)
 	{ "surround_walls", "SMS_SURROUND_WALLS" },    // the walls' muffling, percent (100)
 	{ "surround_doppler", "SMS_SURROUND_DOPPLER" }, // the Doppler, percent (100)
 	{ "surround_room", "SMS_SURROUND_ROOM" },      // the room's echo, percent (100)

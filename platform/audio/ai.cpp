@@ -611,7 +611,7 @@ void init_output()
 	g.surround = e && (strcmp(e, "original") == 0 || strcmp(e, "0") == 0) ? 0 : e && (strcmp(e, "atmos") == 0 || strcmp(e, "2") == 0) ? 2 : 1;
 	static const char* const kStrengthEnv[4] = {"SMS_SURROUND_MUSIC", "SMS_SURROUND_WALLS", "SMS_SURROUND_DOPPLER",
 	                                            "SMS_SURROUND_ROOM"};
-	static const int kStrengthDefault[4]     = {50, 100, 100, 100};
+	static const int kStrengthDefault[4]     = {0, 100, 100, 100};
 	for (int k = 0; k < 4; k++) {
 		e         = getenv(kStrengthEnv[k]);
 		int v     = e && *e ? atoi(e) : kStrengthDefault[k];
