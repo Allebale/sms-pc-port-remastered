@@ -1457,6 +1457,15 @@ GLuint hiresTexture(const std::string& name, int unit, uint32_t gxW, uint32_t gx
     return it->second.tex;
 }
 
+// How much wider a replacement is than its original, in aspect (1: as wide, or none ready). A pack may give
+// a full-screen background a wider picture for widescreen (outpainted): drawXMap draws it across the frame.
+float hiresWider(const std::string& name, uint32_t gxW, uint32_t gxH) {
+    if (s_off || !gxW || !gxH) return 1.0f;
+    auto it = s_repl.find(name);
+    if (it == s_repl.end() || it->second.state != Replacement::READY || !it->second.w || !it->second.h) return 1.0f;
+    return (float(it->second.w) / float(it->second.h)) / (float(gxW) / float(gxH));
+}
+
 // Hands completeLater's names to the completion worker and takes the levels
 // it has made; outside a load only when its lock is free.
 static void exchangeRest(bool block) {

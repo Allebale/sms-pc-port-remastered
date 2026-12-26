@@ -661,6 +661,30 @@ static GLuint overrideTexture(const uint8_t* ptr, int map, uint32_t w, uint64_t 
     return o.tex;
 }
 
+// The bound texture's replacement, how much wider than the original (see hiresWider), without binding
+// anything: a texture seen before (the cache entry it made), else 1.
+float textureWiderNow(int map) {
+    const uint8_t* ptr = g.texImage[map];
+    if (!ptr || s_rawTextures) return 1.0f;
+    uint32_t mode0 = g.bp[bpTexReg(BP_TX_MODE0, map)];
+    uint32_t mode1 = g.bp[bpTexReg(BP_TX_MODE1, map)];
+    uint32_t img0 = g.bp[bpTexReg(BP_TX_IMAGE0, map)];
+    uint32_t tlutReg = g.bp[bpTexReg(BP_TX_TLUT, map)];
+    uint32_t w = (img0 & 0x3FF) + 1, h = ((img0 >> 10) & 0x3FF) + 1, fmt = (img0 >> 20) & 15;
+    uint32_t levels = 1;
+    if (((mode0 >> 5) & 3) != 0) {
+        uint32_t maxLod = ((mode1 >> 8) & 0xFF) / 16;
+        uint32_t m = w > h ? w : h;
+        while (levels <= maxLod && (m >> levels) >= 1) levels++;
+        if (levels > 11) levels = 11;
+    }
+    bool ci = fmt == 8 || fmt == 9 || fmt == 10;
+    TexKey key{ptr, fmt, w, h, levels, ci ? (tlutReg & 0x3FF) : 0, ci ? ((tlutReg >> 10) & 3) : 0};
+    auto it = s_cache.find(key);
+    if (it == s_cache.end() || it->second.hires.empty() || it->second.prompt >= 0) return 1.0f;
+    return hiresWider(it->second.hires, w, h);
+}
+
 unsigned bindTextureMap(int map, float* outW, float* outH) {
     drainDeletedCopies();
     uint32_t mode0 = g.bp[bpTexReg(BP_TX_MODE0, map)];

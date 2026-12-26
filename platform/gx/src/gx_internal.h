@@ -275,6 +275,7 @@ uint32_t pixMetricRead();
 // ---------------------------------------------------------------- textures (gx_texture.cpp)
 struct TexKey;
 unsigned bindTextureMap(int map, float* outW, float* outH);  // returns GL name
+float textureWiderNow(int map);  // its pack replacement's aspect over the original's (1: none, or as wide)
 // Goop layers' colours (GXPC_SetGoopTint), by their goop map's data: whether
 // draws sampling `mask` are tinted now (never while GXPC_SetRawTextures is on:
 // the goop's own counting and stamping passes); and, for a draw that is, its
@@ -313,6 +314,7 @@ bool hiresLog();
 std::string hiresName(const uint8_t* data, uint32_t fmt, uint32_t w, uint32_t h, bool mipmapped, const uint8_t* tlut,
                       uint32_t tlutBytes, bool onlyIfPresent);
 unsigned hiresTexture(const std::string& name, int unit, uint32_t gxW, uint32_t gxH, int* scale);
+float hiresWider(const std::string& name, uint32_t gxW, uint32_t gxH);
 // `name`'s replacement is Mario's look's (SMS_MARIO_LOOK), not a texture pack's.
 bool hiresIsLook(const std::string& name);
 // The name of a texture pack's own image for `name`, one of Mario's look's
