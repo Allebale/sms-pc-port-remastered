@@ -557,6 +557,10 @@ void mix_slot(int32_t* bus, const int32_t* src, int n, int32_t cur, int32_t tgt,
 // A direction's gains on the surround output's speakers (constant power): azimuth (radians, 0 ahead,
 // + right) between the two nearest ear-level speakers, and a part of it on the two nearest top ones by its
 // elevation (radians, + up). gains[0], [1]: front left, right; gains[2 + PORT_BED_*]: the others.
+// ai.cpp: Surround Enhanced and Atmos's strengths in percent (0 music spread, 1 walls, 2 Doppler, 3 room echo)
+extern "C" int port_surround_strength(int which) __attribute__((weak));
+static double strength(int which) { return port_surround_strength ? port_surround_strength(which) / 100.0 : (which == 0 ? 0.5 : 1.0); }
+
 // How enclosed the room round Mario is, 0 open air to 1 a cave (MSHandle, zzz-audio-08): the reverb's
 // send in Surround Enhanced/Atmos is scaled by it, softer in the open, more in caves and rooms
 static std::atomic<float> g_room{-1.0f};
@@ -564,7 +568,22 @@ extern "C" void port_audio_set_room(float enclosed) { g_room.store(enclosed < 0 
 static double room_send()
 {
 	const float r = g_room.load(std::memory_order_relaxed);
-	return r < 0 ? 1.0 : 0.7 + 0.6 * r; // unknown: as the game has it
+	const double k = r < 0 ? 0.0 : (0.7 + 0.6 * r) - 1.0; // unknown: as the game has it
+	const double s = 1.0 + k * strength(3);                // the Surround Room Echo setting
+	return s < 0.1 ? 0.1 : s;
+}
+
+// The music's gains (power kept) at the front, beside and behind you for a spread of `amount` (0 the
+// front only, 1 the Surround Music setting's 100, 2 its 200): its stereo pair carried to the sides and backs
+extern "C" void port_music_spread(double amount, double* front, double* side, double* rear)
+{
+	double a  = amount < 0 ? 0 : amount > 2 ? 2 : amount;
+	double sp = 0.30 * a, bp = 0.20 * a; // power beside and behind
+	if (sp + bp > 0.8) {
+		const double k = 0.8 / (sp + bp);
+		sp *= k, bp *= k;
+	}
+	*front = sqrt(1.0 - sp - bp), *side = sqrt(sp), *rear = sqrt(bp);
 }
 
 // A wide sound's gains: its place's spread over every speaker by `w` (0 a point, 1 all round), its
@@ -672,8 +691,9 @@ void render_voice(int vi, int n)
 	// carry it). dry: what goes straight to the speakers.
 	int32_t dryBuf[kMaxN];
 	const int32_t* dry = src;
-	if (g.enhanced && v.amEnabled && (v.height & 0x80) && (v.occlusion || d.occAmount > 0.002f)) {
-		const float want = v.occlusion / 255.0f;
+	if (g.enhanced && v.amEnabled && (v.height & 0x80) && ((v.occlusion && strength(1) > 0) || d.occAmount > 0.002f)) {
+		float want = (float)(v.occlusion / 255.0 * strength(1)); // the Surround Walls setting
+		want       = want > 1.0f ? 1.0f : want;
 		d.occAmount += (want - d.occAmount) * 0.12f; // eased over about 20 ms a step (no clicks)
 		const float o   = d.occAmount;
 		const float cut = 16000.0f * powf(0.06f, o); // 16 kHz open to about 1 kHz fully behind
@@ -747,6 +767,11 @@ void render_voice(int vi, int n)
 		v.amVolCurrent = (uint16_t)tgt;
 	} else {
 		bool released = true;
+		// Surround Enhanced and Atmos: the music beside and behind you too (Surround Music)
+		const bool music = g.enhanced && voice_class(v) == PORT_DSPMIX_CLASS_MUSIC && strength(0) > 0;
+		double mf = 1, ms = 0, mr = 0;
+		if (music)
+			port_music_spread(strength(0), &mf, &ms, &mr);
 		for (int s = 0; s < 6; s++) {
 			MixSlot& m  = v.slot[s];
 			int b       = bus_index(m.bus);
@@ -755,7 +780,13 @@ void render_voice(int vi, int n)
 				m.target = (uint16_t)tgt;
 				released = released && tgt == 0;
 			}
-			if (b)
+			if (b && music && (b == 1 || b == 2)) { // the music, spread round you (Surround Music)
+				const int bl = b == 1 ? PORT_BED_SL : PORT_BED_SR, bb = b == 1 ? PORT_BED_BL : PORT_BED_BR;
+				const int32_t c = (int16_t)m.current;
+				mix_slot(g.bus[b], src, n, (int32_t)(c * mf), (int32_t)(tgt * mf), g.slotShift);
+				mix_slot(g.bed[bl], src, n, (int32_t)(c * ms), (int32_t)(tgt * ms), g.slotShift);
+				mix_slot(g.bed[bb], src, n, (int32_t)(c * mr), (int32_t)(tgt * mr), g.slotShift);
+			} else if (b)
 				mix_slot(g.bus[b], src, n, (int16_t)m.current, tgt, g.slotShift);
 			m.current = (uint16_t)tgt;
 		}
