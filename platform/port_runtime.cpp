@@ -855,6 +855,7 @@ static const struct {
 	{ "aspect", "SMS_ASPECT" },                 // keep, stretch or integer
 	{ "present_filter", "SMS_PRESENT_FILTER" }, // bilinear, sharp, nearest, fsr or nis
 	{ "fsr_mode", "SMS_FSR_MODE" }, // with fsr or nis: native, quality, balanced, performance or ultraperformance
+	{ "surround", "SMS_SURROUND" }, // with Surround in the game's options: enhanced (default) or original
 	{ "skip_movies", "SMS_SKIP_MOVIES" },
 	{ "skip_intro", "SMS_SKIP_INTRO" }, // straight to the title: no logos or opening movie
 	{ "heat_haze", "SMS_HEAT_HAZE" }, // the heat-wave shimmer, on by default
