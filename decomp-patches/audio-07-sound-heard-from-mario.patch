@@ -31,14 +31,14 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
  }
  
 +#ifdef TARGET_PC
-+static bool MSFromMario(const Vec& camPos, const Vec* trans, Vec* rel, f32* dist);
++static bool MSFromMario(u32 id, const Vec& camPos, const Vec* trans, Vec* rel, f32* dist);
 +static f32 MSPortDoppler(MSHandle* h);
 +#endif
 +
  void MSHandle::setSeDistancePitch(u8 moveTime)
  {
  	f32 pitch = 1.0f;
-@@ -102,14 +125,223 @@
+@@ -102,14 +125,239 @@
  		pitch += mRandom / 192.0f;
  
  	setSeInterPitch(4, pitch, moveTime, 0.0f);
@@ -48,7 +48,7 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +	if (!(getSwBit() & JAISeSwBit_DopplarLevelMask)) {
 +		Vec rel;
 +		f32 relDist;
-+		const bool placed = unk1C && MSFromMario(unk1C->mCamSpacePos, mActorTrans, &rel, &relDist);
++		const bool placed = unk1C && MSFromMario(getID(), unk1C->mCamSpacePos, mActorTrans, &rel, &relDist);
 +		setSeInterPitch(1, placed ? MSPortDoppler(this) : 1.0f, moveTime, 0.0f);
 +	}
 +#endif
@@ -200,14 +200,29 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +	f32 v       = e.speed * (port_surround_strength(2) / 100.0f); // the Surround Doppler setting
 +	v           = v > 3000.0f ? 3000.0f : v < -3000.0f ? -3000.0f : v;
 +	return c / (c + v);
- }
- 
++}
++
 +// Port: where a sound is, for its pan and its front/back (surround), heard from Mario rather than from the
 +// camera (turned as the camera looks): in third person the camera stands behind him, so an enemy right
 +// behind Mario was still in front of it, and played from the front. Its distance (volume) is the game's.
 +// Near Mario (his own sounds) it stays as the game had it. The Surround setting's Original: the game's way.
-+static bool MSFromMario(const Vec& camPos, const Vec* trans, Vec* rel, f32* dist)
++// Left as the game has them: the pickups and the menus' sounds (coins, Shines, the episode select: the
++// game's system sounds, category 4), and everything while no stage is up (gpMarioPos is then an old one)
++static bool MSPortLeftAlone(u32 id)
 +{
++	if (!port_stage_ready || !port_stage_ready()) {
++		port_audio_set_room(-1.0f); // the game's reverb too
++		return true;
++	}
++	const u32 low = id & 0xFFFF;
++	return MSGetSeCategory(id) == 4 || low == 0x0811 || low == 0x0812;
++}
++
++static bool MSFromMario(u32 id, const Vec& camPos, const Vec* trans, Vec* rel, f32* dist)
++{
++	*dist = 0.0f;
++	if (MSPortLeftAlone(id))
++		return false;
 +	JAIBasic* basic = JAIBasic::getInterface();
 +	if (!port_surround_enhanced() || !trans || !gpMarioPos || !basic || !basic->mAudioCameras || !basic->mAudioCameras[0].nViewMtx)
 +		return false;
@@ -218,12 +233,13 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +	rel->z   = camPos.z - m.z;
 +	*dist    = sqrtf(rel->x * rel->x + rel->y * rel->y + rel->z * rel->z);
 +	return *dist > 150.0f;
-+}
-+
+ }
+ 
 +// MSFromMario, and for his own sounds (near him) whether it is known: placed by the game, but with a height
-+static bool MSNearMario(const Vec& camPos, const Vec* trans, Vec* rel, f32* dist)
++static bool MSNearMario(u32 id, const Vec& camPos, const Vec* trans, Vec* rel, f32* dist)
 +{
-+	return !MSFromMario(camPos, trans, rel, dist) && port_surround_enhanced() && trans && gpMarioPos && *dist <= 150.0f;
++	return !MSFromMario(id, camPos, trans, rel, dist) && !MSPortLeftAlone(id) && port_surround_enhanced() && trans
++	       && gpMarioPos && *dist > 0.0f && *dist <= 150.0f;
 +}
 +#endif
 +
@@ -237,7 +253,7 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +	Vec rel;
 +	f32 relDist;
 +	const u32 category = MSGetSeCategory(getID());
-+	if (MSFromMario(ptr->mCamSpacePos, mActorTrans, &rel, &relDist)) {
++	if (MSFromMario(getID(), ptr->mCamSpacePos, mActorTrans, &rel, &relDist)) {
 +		MSPortPlace(this, mTrack, mActorTrans, category); // its distance, a wall in the way, its width
 +		// how far above or below his head it is, for the surround output's top speakers (JASChannel.cpp)
 +		const f32 across = sqrtf(rel.x * rel.x + rel.z * rel.z);
@@ -246,7 +262,7 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +		setSeInterPan(4, calcPan(rel, relDist, smSeCategory[MSGetSeCategory(getID())].unk4), moveTime, 0);
 +		return;
 +	}
-+	if (MSNearMario(ptr->mCamSpacePos, mActorTrans, &rel, &relDist)) {
++	if (MSNearMario(getID(), ptr->mCamSpacePos, mActorTrans, &rel, &relDist)) {
 +		// his own sounds: ahead of the listener as the game has them, his steps from below him, his voice
 +		// level with him
 +		const f32 across = sqrtf(rel.x * rel.x + rel.z * rel.z);
@@ -262,14 +278,14 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
  	f32 d = calcPan(ptr->mCamSpacePos, thing,
  	                smSeCategory[MSGetSeCategory(getID())].unk4);
  	setSeInterPan(4, d, moveTime, 0);
-@@ -152,6 +384,14 @@
+@@ -152,6 +400,14 @@
  
  void MSHandle::setSeDistanceDolby(u8 moveTime)
  {
 +#ifdef TARGET_PC
 +	Vec rel;
 +	f32 relDist;
-+	if (MSFromMario(unk1C->mCamSpacePos, mActorTrans, &rel, &relDist)) {
++	if (MSFromMario(getID(), unk1C->mCamSpacePos, mActorTrans, &rel, &relDist)) {
 +		setSeInterDolby(4, calcDolby(rel, relDist), moveTime, 0);
 +		return;
 +	}
