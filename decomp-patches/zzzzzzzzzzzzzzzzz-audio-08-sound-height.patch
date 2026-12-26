@@ -1,7 +1,7 @@
-Reason: Audio: each sound effect voice's height above or below Mario (MSHandle, audio-07) written into its voice block's byte 0x007 (padding the DSP never reads) as its auto mixer is updated, in surround mode, so the surround output can place it on its top speakers.
+Reason: Audio: each sound effect voice's height above or below Mario, distance, occlusion and width (MSHandle, audio-07) written into its voice block's bytes 0x007 and 0x05A..0x05C (padding the DSP never reads) as its auto mixer is updated, in surround mode, so the surround output can place it.
 --- a/libs/JSystem/src/JAudio/JASystem/JASChannel.cpp
 +++ b/libs/JSystem/src/JAudio/JASystem/JASChannel.cpp
-@@ -889,6 +889,44 @@
+@@ -889,6 +889,58 @@
  }
  #endif
  
@@ -9,23 +9,37 @@ Reason: Audio: each sound effect voice's height above or below Mario (MSHandle, 
 +// Port: each sound effect track's height above or below Mario (MSHandle, decomp-patches audio-07), by its
 +// route: 0x80 | 1..127 (64 level with his head), 0 none known. The surround output places a voice by it
 +// (its top speakers), with its pan and front/back.
-+static u8 portSeElevation[256];
++// With it its distance, how much a wall stands between it and Mario, and how wide it is (port_se_set_place),
++// for the surround output: its own voice block bytes 0x05A..0x05C, padding the DSP never reads.
++struct PortSePlace {
++	u8 height, distance, occlusion, width;
++};
++static PortSePlace portSePlace[256];
++static const PortSePlace kPortSeNone = {0, 0, 0, 0};
 +extern "C" void port_se_set_elevation(int route, int code)
 +{
 +	if (route >= 0 && route < 256)
-+		portSeElevation[route] = (u8)code;
++		portSePlace[route].height = (u8)code;
++}
++extern "C" void port_se_set_place(int route, int distance, int occlusion, int width)
++{
++	if (route >= 0 && route < 256) {
++		portSePlace[route].distance  = (u8)distance;
++		portSePlace[route].occlusion = (u8)occlusion;
++		portSePlace[route].width     = (u8)width;
++	}
 +}
 +
-+// the height of the sound effect that plays on this channel (0 none, or no sound effect, or not surround)
-+static u8 portVoiceElevation(const TChannel* channel)
++// the place of the sound effect that plays on this channel (all 0: none, or no sound effect, or not surround)
++static const PortSePlace& portVoicePlace(const TChannel* channel)
 +{
 +	TTrack* pool = TrackMgr::sTrackPool;
 +	if (!channel->unk4 || !pool || Driver::getOutputMode() != 2)
-+		return 0;
++		return kPortSeNone;
 +	const uintptr_t first = (uintptr_t)&pool[0].mChannelUpdater;
 +	const uintptr_t at    = (uintptr_t)channel->unk4;
 +	if (at < first || (at - first) % sizeof(TTrack) != 0 || (at - first) / sizeof(TTrack) >= TrackMgr::sTrackCount)
-+		return 0;
++		return kPortSeNone;
 +	TTrack* track = &pool[(at - first) / sizeof(TTrack)];
 +	TTrack* root  = track;
 +	for (int depth = 0; root->mParent && depth < 32; ++depth)
@@ -33,26 +47,31 @@ Reason: Audio: each sound effect voice's height above or below Mario (MSHandle, 
 +	JAISound* se = JAIBasic::basic ? JAIBasic::basic->mSeSequence : nullptr;
 +	if (!se || se->mState < SOUNDSTATE_Started || !se->getSeqParameter()
 +	    || TrackMgr::handleToSeq(se->getSeqParameter()->mSeqHandle) != root)
-+		return 0;
++		return kPortSeNone;
 +	// the sound effect's own track is the one under the root (its route)
 +	TTrack* own = track;
 +	for (int depth = 0; own->mParent && own->mParent != root && depth < 32; ++depth)
 +		own = own->mParent;
 +	const u32 route = own->getTrackRoute();
-+	return route < 256 ? portSeElevation[route] : 0;
++	return route < 256 ? portSePlace[route] : kPortSeNone;
 +}
 +#endif
 +
  BOOL TChannel::playLogicalChannel()
  {
  	if (!unk20)
-@@ -1029,6 +1067,10 @@
+@@ -1029,6 +1081,15 @@
  		Driver::updateMixer(this, volume, pan, fxmix, dolby);
  	} else {
  		Driver::updateAutoMixer(this, volume, pan, fxmix, dolby);
 +#ifdef TARGET_PC
-+		if (unk20 && unk20->mDSPHandle)
-+			unk20->mDSPHandle->unk6[1] = portVoiceElevation(this); // the voice block byte the mixer reads (0x007)
++		if (unk20 && unk20->mDSPHandle) { // the voice block bytes the mixer reads (0x007, 0x05A..0x05C)
++			const PortSePlace& at        = portVoicePlace(this);
++			unk20->mDSPHandle->unk6[1]   = at.height;
++			unk20->mDSPHandle->unk5A[0]  = at.distance;
++			unk20->mDSPHandle->unk5A[1]  = at.occlusion;
++			unk20->mDSPHandle->unk5A[2]  = at.width;
++		}
 +#endif
  	}
  }

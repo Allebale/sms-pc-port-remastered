@@ -29,7 +29,7 @@
 
 extern "C" void port_log(const char* fmt, ...);
 // ai.cpp: `frames` frames from the queue: the eleven channels below (s16), then the Atmos setting's
-// PORT_OBJECTS voices, then their places (az << 8 | el; 0 none)
+// PORT_OBJECTS voices, then their places (az << 8 | el; 0 none), then their distances (1 + 40 log2(1 + m))
 extern "C" void port_audio_pull(int16_t* out, int frames);
 
 namespace {
@@ -56,7 +56,7 @@ struct Spatial {
 const int kObjects = 11;
 const int kVoices  = 64;                            // PORT_OBJECTS (dsp_mixer.h)
 const int kChannels = kObjects + kVoices;           // what is resampled
-const int kWide     = kObjects + 2 * kVoices;       // ai.cpp's frame
+const int kWide     = kObjects + 3 * kVoices;       // ai.cpp's frame
 const AudioObjectType kTypes[kObjects] = {AudioObjectType_FrontLeft, AudioObjectType_FrontRight, AudioObjectType_FrontCenter,
                                           AudioObjectType_SideLeft, AudioObjectType_SideRight, AudioObjectType_BackLeft,
                                           AudioObjectType_BackRight, AudioObjectType_TopFrontLeft, AudioObjectType_TopFrontRight,
@@ -224,6 +224,7 @@ DWORD WINAPI spatial_thread(LPVOID)
 	// the Atmos setting's voices: each one's object, where it is, how many updates it has been quiet
 	ISpatialAudioObject* voice[kVoices] = {NULL};
 	uint16_t where[kVoices]             = {0};
+	uint8_t away[kVoices]               = {0}; // its distance byte
 	int quiet[kVoices]                  = {0};
 	bool refused                        = false, made = false; // for the log
 	for (;;) {
@@ -249,7 +250,7 @@ DWORD WINAPI spatial_thread(LPVOID)
 					memcpy(&hist[(size_t)(kTaps - 1) * kChannels], w, kChannels * 2);
 					for (int v = 0; v < kVoices; v++)
 						if (w[kChannels + v]) // a place: the voice is there
-							where[v] = (uint16_t)w[kChannels + v], heard[v] = true;
+							where[v] = (uint16_t)w[kChannels + v], away[v] = (uint8_t)w[kChannels + kVoices + v], heard[v] = true;
 				} else
 					memset(&hist[(size_t)(kTaps - 1) * kChannels], 0, kChannels * 2);
 				used++;
@@ -297,8 +298,11 @@ DWORD WINAPI spatial_thread(LPVOID)
 					const UINT32 n = len / sizeof(float) < frames ? len / sizeof(float) : frames;
 					memcpy(buf, src, n * sizeof(float));
 				}
-				// two metres away in its direction (x right, y up, z behind: ahead is -z)
-				voice[v]->SetPosition((float)(2.0 * sin(az) * cos(el)), (float)(2.0 * sin(el)), (float)(-2.0 * cos(az) * cos(el)));
+				// as far away as it is (two metres when not known), in its direction (x right, y up, ahead is -z);
+				// its loudness stays the game's (the renderer gets the nearness)
+				double m = away[v] ? exp2((away[v] - 1) / 40.0) - 1.0 : 2.0;
+				m        = m < 0.3 ? 0.3 : m > 60.0 ? 60.0 : m;
+				voice[v]->SetPosition((float)(m * sin(az) * cos(el)), (float)(m * sin(el)), (float)(-m * cos(az) * cos(el)));
 				voice[v]->SetVolume(1.0f);
 			} else if (heard[v]) { // no object for it: panned onto the eleven
 				if (!refused) {
