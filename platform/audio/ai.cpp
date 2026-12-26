@@ -162,6 +162,8 @@ struct Ai {
 	// Surround Enhanced and Atmos, in percent: how far the music spreads round you, and how strong the
 	// walls' muffling, the Doppler and the room's echo are (port_surround_strength)
 	std::atomic<int> strength[4];
+	std::atomic<int> dynamicRange; // the Dynamic Range setting: 0 Maximum (the game's own) .. 4 Midnight
+	std::atomic<int> azimuth;      // the Azimuth setting: degrees a sound beside Mario is placed at (90 the game's)
 	std::vector<int16_t> back; // a block's other speakers
 	std::vector<int16_t> music; // a block's streamed music (port_dtk_mix, port_music_mix), apart
 	std::vector<int16_t> objBack; // its voices (frames each, voice by voice)
@@ -616,6 +618,15 @@ void init_output()
 		v         = e && strcmp(e, "off") == 0 ? 0 : v;
 		g.strength[k] = v < 0 ? 0 : v > 200 ? 200 : v;
 	}
+	static const char* const kRangeWords[5] = {"maximum", "wide", "medium", "narrow", "midnight"};
+	e              = getenv("SMS_DYNAMIC_RANGE");
+	g.dynamicRange = 0;
+	for (int k = 0; e && k < 5; k++)
+		if (strcmp(e, kRangeWords[k]) == 0)
+			g.dynamicRange = k;
+	e         = getenv("SMS_AZIMUTH");
+	int az    = e && *e ? atoi(e) : 90;
+	g.azimuth = az < 30 ? 30 : az > 90 ? 90 : az;
 	g.chans = 2;
 	memset(g.rear, 0, sizeof g.rear);
 	memset(g.dacs, 0, sizeof g.dacs);
@@ -780,6 +791,9 @@ extern "C" int port_surround_enhanced(void) { return g.surround.load(std::memory
 
 // Surround Enhanced and Atmos's strengths, in percent: 0 the music's spread round you, 1 the walls'
 // muffling, 2 the Doppler, 3 the room's echo (SMS_SURROUND_MUSIC, _WALLS, _DOPPLER, _ROOM)
+extern "C" int port_audio_dynamic_range(void) { return g.dynamicRange.load(std::memory_order_relaxed); }
+extern "C" int port_audio_azimuth(void) { return g.azimuth.load(std::memory_order_relaxed); }
+
 extern "C" int port_surround_strength(int which)
 {
 	return which >= 0 && which < 4 ? g.strength[which].load(std::memory_order_relaxed) : 100;
@@ -1113,6 +1127,41 @@ int doppler_set(int i) { return strength_set(2, i); }
 int room_get() { return strength_get(3); }
 int room_set(int i) { return strength_set(3, i); }
 
+const char* const kRangeNames[] = {"Maximum", "Wide", "Medium", "Narrow", "Midnight"};
+int range_count() { return 5; }
+const char* range_name(int i) { return kRangeNames[i < 0 ? 0 : i > 4 ? 4 : i]; }
+int range_get() { return g.dynamicRange.load(); }
+int range_set(int i)
+{
+	g.dynamicRange.store(i < 0 ? 0 : i > 4 ? 4 : i);
+	return 1;
+}
+
+const int kAzimuthSteps[] = {30, 45, 60, 75, 90};
+int azimuth_count() { return 5; }
+const char* azimuth_name(int i)
+{
+	static char text[16];
+	snprintf(text, sizeof text, "%d", kAzimuthSteps[i < 0 ? 0 : i > 4 ? 4 : i]);
+	return text;
+}
+int azimuth_get()
+{
+	const int v = g.azimuth.load();
+	int best    = 0;
+	for (int i = 1; i < 5; i++)
+		if (abs(kAzimuthSteps[i] - v) < abs(kAzimuthSteps[best] - v))
+			best = i;
+	return best;
+}
+int azimuth_set(int i)
+{
+	if (i < 0 || i > 4)
+		return 0;
+	g.azimuth.store(kAzimuthSteps[i]);
+	return 1;
+}
+
 int sfx_count() { return class_list(PORT_DSPMIX_CLASS_SFX).n; }
 const char* sfx_name(int i) { return percent_name(class_list(PORT_DSPMIX_CLASS_SFX), i); }
 int sfx_get() { return class_get(PORT_DSPMIX_CLASS_SFX); }
@@ -1130,6 +1179,12 @@ const PortSetting kAudioSettings[] = {
 	{ "surround", PORT_SETTINGS_PAGE_GAMEPLAY, 36, "Surround",
 	  "With Surround in the Options. Atmos needs Windows spatial sound, else Enhanced", 0, class_available,
 	  surround_count, surround_name, surround_get, surround_set },
+	{ "dynamicRange", PORT_SETTINGS_PAGE_GAMEPLAY, 35, "Dynamic Range",
+	  "Maximum keeps the game's own. Narrow and Midnight make quiet sounds louder and loud ones softer", 0,
+	  class_available, range_count, range_name, range_get, range_set },
+	{ "azimuth", PORT_SETTINGS_PAGE_GAMEPLAY, 41, "Azimuth",
+	  "Surround Enhanced or Atmos. How far to the side, in degrees, a sound beside Mario is placed. 90 for headphones", 0,
+	  class_available, azimuth_count, azimuth_name, azimuth_get, azimuth_set },
 	{ "surroundMusic", PORT_SETTINGS_PAGE_GAMEPLAY, 37, "Surround Music",
 	  "Surround Enhanced or Atmos. How far the music spreads round you. Off keeps it in front", 0, class_available,
 	  strength_count, strength_name, music_spread_get, music_spread_set },
