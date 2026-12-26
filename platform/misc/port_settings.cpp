@@ -184,6 +184,7 @@ const Words kWords[] = {
     {"displayGamma", {{"sRGB", "\"srgb\""}, {"2.2", "\"2.2\""}, {"2.4", "\"2.4\""}}},
     {"vsync", {{"Off", "\"off\""}, {"On", "\"on\""}, {"Adaptive", "\"adaptive\""}}},
     {"surround", {{"Original", "\"original\""}, {"Enhanced", "\"enhanced\""}, {"Atmos", "\"atmos\""}}},
+    {"dynamicRange", {{"Maximum", "\"maximum\""}, {"Wide", "\"wide\""}, {"Medium", "\"medium\""}, {"Narrow", "\"narrow\""}, {"Midnight", "\"midnight\""}}},
     {"buttonPrompts", {{"GameCube", "\"gamecube\""}, {"Auto", "\"auto\""}, {"Xbox", "\"xbox\""}, {"PlayStation", "\"playstation\""},
                        {"Steam Deck", "\"steamdeck\""}, {"Nintendo", "\"nintendo\""}, {"Keyboard", "\"keyboard\""}}},
     {"promptPad", {{"Match", "\"match\""}, {"GameCube", "\"gamecube\""}, {"Xbox", "\"xbox\""}, {"PlayStation", "\"playstation\""},
@@ -195,7 +196,7 @@ const char* const kSwitches[] = {"mpCollision", "fxaa", "heatHaze", "specialShin
                                  "closeCameraMouse", "cstickOrbit", "rawMouse", "invertFluddAimY", "preciseTimer"};
 // Whole numbers, as shown; Off is 0.
 const char* const kNumbers[] = {"sharpen", "brightness", "frameRate", "hdrPaperWhite", "hdrPeak", "hdrContrast", "hdrSaturation",
-                                "hdrHighlights", "volume", "musicVolume", "sfxVolume", "surroundMusic", "surroundWalls", "surroundDoppler", "surroundRoom", "cameraSpeed", "mouseSensitivity",
+                                "hdrHighlights", "volume", "musicVolume", "sfxVolume", "surroundMusic", "surroundWalls", "surroundDoppler", "surroundRoom", "azimuth", "cameraSpeed", "mouseSensitivity",
                                 "softTrigger", "stickDeadzone", "rumbleStrength", "fluddTrigger"};
 // 2x and so on as the number; Native is 1 and Off 0.
 const char* const kTimes[] = {"resolution", "msaa", "anisotropic"};
