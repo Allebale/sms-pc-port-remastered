@@ -34,6 +34,10 @@ void port_dspmix_set_aram(port_dspmix_aram_fn fn);
 typedef int16_t* (*port_dspmix_mram_fn)(uint32_t addr, uint32_t samples);
 void port_dspmix_set_mram(port_dspmix_mram_fn fn);
 
+/* The surround output's speakers past the front pair, in this order (platform/audio/ai.cpp). */
+enum { PORT_BED_C, PORT_BED_SL, PORT_BED_SR, PORT_BED_BL, PORT_BED_BR, PORT_BED_TFL, PORT_BED_TFR, PORT_BED_TBL, PORT_BED_TBR,
+       PORT_BED_COUNT };
+
 /* Render one subframe of `n` samples (80 in SMS) into outA/outB (bus 1 and
  * bus 2, see PROTOCOL.md). `master` is the mixer level from the 0x82
  * command (Q15; SMS uses 0x5000 = 0.625). Voice blocks are updated in place (done/endReached/volumes). */

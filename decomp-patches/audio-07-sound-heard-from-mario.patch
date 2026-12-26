@@ -1,7 +1,7 @@
-Reason: Audio: a sound's pan and front/back (the surround option's back pair) heard from Mario's head instead of from the camera, turned as the camera looks, so an enemy behind Mario plays behind in third person too (the camera stands behind him). Distance and volume stay the game's; near Mario (his own sounds) unchanged; SMS_SURROUND_FROM_CAMERA=1 keeps the game's way.
+Reason: Audio: a sound's pan and front/back (the surround option's back pair) heard from Mario's head instead of from the camera, turned as the camera looks, so an enemy behind Mario plays behind in third person too (the camera stands behind him); and its height above or below him for the surround output's top speakers (port_se_set_elevation). Distance and volume stay the game's; near Mario (his own sounds) unchanged; SMS_SURROUND_FROM_CAMERA=1 keeps the game's way.
 --- a/src/MSound/MSHandle.cpp
 +++ b/src/MSound/MSHandle.cpp
-@@ -5,6 +5,11 @@
+@@ -5,6 +5,13 @@
  #include <JSystem/JAudio/JALibrary/JALSystem.hpp>
  #include <JSystem/JAudio/JALibrary/JALCalc.hpp>
  #include <math.h>
@@ -9,11 +9,13 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +#include <Player/MarioAccess.hpp>
 +#include <stdlib.h>
 +#include <string.h>
++// JASChannel.cpp (decomp-patches zzz-audio-08): a sound effect track's height, 0x80 | 1..127 (64 level), 0 none
++extern "C" void port_se_set_elevation(int route, int code);
 +#endif
  
  // rogue includes needed for matching sinit & bss
  #include <MSound/MSSetSound.hpp>
-@@ -104,12 +109,45 @@
+@@ -104,12 +111,50 @@
  	setSeInterPitch(4, pitch, moveTime, 0.0f);
  }
  
@@ -52,14 +54,19 @@ Reason: Audio: a sound's pan and front/back (the surround option's back pair) he
 +	Vec rel;
 +	f32 relDist;
 +	if (MSFromMario(ptr->mCamSpacePos, mActorTrans, &rel, &relDist)) {
++		// how far above or below his head it is, for the surround output's top speakers (JASChannel.cpp)
++		const f32 across = sqrtf(rel.x * rel.x + rel.z * rel.z);
++		const f32 up     = atan2f(rel.y, across) * (63.0f / 1.5707963f);
++		port_se_set_elevation(mTrack, 0x80 | (int)(64.0f + (up < -63.0f ? -63.0f : up > 63.0f ? 63.0f : up)));
 +		setSeInterPan(4, calcPan(rel, relDist, smSeCategory[MSGetSeCategory(getID())].unk4), moveTime, 0);
 +		return;
 +	}
++	port_se_set_elevation(mTrack, 0); // no height known: placed by its pan and front/back alone
 +#endif
  	f32 d = calcPan(ptr->mCamSpacePos, thing,
  	                smSeCategory[MSGetSeCategory(getID())].unk4);
  	setSeInterPan(4, d, moveTime, 0);
-@@ -152,6 +190,14 @@
+@@ -152,6 +197,14 @@
  
  void MSHandle::setSeDistanceDolby(u8 moveTime)
  {
