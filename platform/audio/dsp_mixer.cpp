@@ -560,7 +560,7 @@ void mix_slot(int32_t* bus, const int32_t* src, int n, int32_t cur, int32_t tgt,
 // How enclosed the room round Mario is, 0 open air to 1 a cave (MSHandle, zzz-audio-08): the reverb's
 // send in Surround Enhanced/Atmos is scaled by it, softer in the open, more in caves and rooms
 static std::atomic<float> g_room{-1.0f};
-extern "C" void port_audio_set_room(float enclosed) { g_room.store(enclosed < 0 ? 0 : enclosed > 1 ? 1 : enclosed, std::memory_order_relaxed); }
+extern "C" void port_audio_set_room(float enclosed) { g_room.store(enclosed < 0 ? -1.0f : enclosed > 1 ? 1 : enclosed, std::memory_order_relaxed); }
 static double room_send()
 {
 	const float r = g_room.load(std::memory_order_relaxed);

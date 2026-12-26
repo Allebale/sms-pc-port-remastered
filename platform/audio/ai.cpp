@@ -112,7 +112,7 @@ struct Ai {
 	size_t head, count;
 	bool sdl;
 	bool fed; // a block has reached the FIFO
-	s16 last[2 + PORT_BED_COUNT + 2 * PORT_OBJECTS]; // the last frame played (as the FIFO's frame)
+	s16 last[2 + PORT_BED_COUNT + 3 * PORT_OBJECTS]; // the last frame played (as the FIFO's frame: kWide at most)
 	int frameW; // the FIFO's frame: kFrame, or kWide with the Atmos setting's voices (spatial_win.cpp)
 	// Blocks queued beyond kBaseBlocks, added when the output ran dry and
 	// given back one at a time after kRate * 30 frames without (sdl_callback).
@@ -172,6 +172,7 @@ const int kFrame = 2 + PORT_BED_COUNT; // the FIFO's frame: front left, front ri
 // with the Atmos setting's voices: then PORT_OBJECTS samples, PORT_OBJECTS places (az << 8 | el, 0 none)
 // and PORT_OBJECTS distances (Voice::distance)
 const int kWide = kFrame + 3 * PORT_OBJECTS;
+static_assert(sizeof(((Ai*)0)->last) == kWide * sizeof(s16), "Ai::last holds the widest FIFO frame");
 size_t fifo_cap() { return g.fifo.size() / (size_t)g.frameW; }
 
 int16_t clip16(int32_t v) { return (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v); }

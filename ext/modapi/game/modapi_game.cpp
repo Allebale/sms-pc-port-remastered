@@ -658,6 +658,10 @@ void vecOf(SmsVec3* v, const JGeometry::TVec3<f32>& p) { setVec(v, p.x, p.y, p.z
 // SMS_EV_PAUSE), from the top of each frame.
 int s_lastMode = -1, s_pauseKind = -1;
 } // namespace
+
+// Whether a stage is up (its map and Mario there): the surround output's lines through the level's
+// collision (decomp-patches audio-07) look only then, gpMap being left behind when a stage goes
+extern "C" int port_stage_ready(void) { return s_stageReady && gpMarioOriginal ? 1 : 0; }
 extern "C" void port_music_pause(int paused); // platform/audio/port_clips.cpp
 namespace {
 
