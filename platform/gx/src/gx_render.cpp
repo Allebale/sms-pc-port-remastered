@@ -1813,7 +1813,7 @@ static void drawViewport(float vp[8]) {
     const float v[8] = {xff(XFR_VIEWPORT), xff(XFR_VIEWPORT + 1), xff(XFR_VIEWPORT + 2), 0.0f,
                         xff(XFR_VIEWPORT + 3), xff(XFR_VIEWPORT + 4), xff(XFR_VIEWPORT + 5), 0.0f};
     memcpy(vp, v, sizeof v);
-    if (s_efbW != EFB_W) {  // the draw's widescreen mapping (centre and half-width, clip x scale)
+    if (s_efbW != EFB_W || s_xmap.a != 1.0f || s_xmap.b != 0.0f) {  // the draw's widescreen mapping (centre and half-width, clip x scale; at 4:3 a wider background's picture)
         vp[4] = (vp[4] - 342.0f) * s_xmap.a + s_xmap.b + 342.0f;
         vp[0] *= s_xmap.a * s_xmap.clip;
     }
@@ -2279,8 +2279,40 @@ static float pixelAligned(float b) {
 }
 
 // How the current batch's game coordinates map into the widened EFB.
+// A full-screen 2D picture (its viewport the whole frame, its quad across all 640 game units) whose pack
+// replacement is wider than the original (a background outpainted for widescreen): how much wider, else 0.
+static float wideArtwork() {
+    if (!(g.xfReg[XFR_PROJ + 6] & 1) || !((g.bp[BP_CMODE0] >> 3) & 1)) return 0.0f;  // 2D, drawing colour
+    float sx = xff(XFR_VIEWPORT), cx = xff(XFR_VIEWPORT + 3) - 342.0f;
+    if (fabsf(fabsf(sx) * 2.0f - float(EFB_W)) >= 2.0f || fabsf(cx - float(EFB_W) / 2) >= 2.0f) return 0.0f;
+    float wide = 0.0f;
+    uint32_t nst = ((g.bp[BP_GENMODE] >> 10) & 15) + 1;
+    for (uint32_t st = 0; st < nst; st++) {
+        uint32_t ord = (g.bp[BP_TREF + (st >> 1)] >> ((st & 1) * 12)) & 0x3FF;
+        if (!((ord >> 6) & 1)) continue;
+        int map = int(ord & 7);
+        uint32_t img0 = g.bp[bpTexReg(BP_TX_IMAGE0, map)];
+        if ((img0 & 0x3FF) + 1 < 32 || ((img0 >> 10) & 0x3FF) + 1 < 32) continue;
+        int cw, ch;
+        if (efbCopyLookup(g.texImage[map], &cw, &ch)) return 0.0f;
+        wide = std::max(wide, textureWiderNow(map));
+    }
+    if (wide < 1.05f) return 0.0f;
+    float lo, hi;
+    screenExtent(sx, cx, &lo, &hi);
+    return lo <= 2.0f && hi >= float(EFB_W) - 2.0f ? wide : 0.0f;
+}
+
 static XMap drawXMapExact() {
     XMap m;
+    if (!s_stretch2D && !s_wide2D && !s_split.on) {
+        // its picture keeps its shape, centred, reaching past the 4:3 edges (cut off where the frame ends)
+        if (float k = wideArtwork()) {
+            m.a = k;
+            m.b = (float(s_efbW) - k * float(EFB_W)) / 2.0f;
+            return m;
+        }
+    }
     if (s_efbW == EFB_W) return m;
     if (s_stretch2D && (g.xfReg[XFR_PROJ + 6] & 1)) {  // a fade or wipe: all of it across the frame
         m.a = s_stretch;
