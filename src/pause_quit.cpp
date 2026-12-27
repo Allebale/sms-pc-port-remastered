@@ -169,6 +169,21 @@ bool isUS(const Source& s, int w, u32 hash)
 	return s.img && s.w == w && s.h == kH && fnv1a(s.img, ia4Bytes(s.w, s.h)) == hash;
 }
 
+// The file select's QUIT (option.szs), read once and kept.
+Source quitPicture()
+{
+	static u8* file;
+	static unsigned size;
+	static bool read;
+	if (!read) {
+		read = true;
+		file = (u8*)port_disc_archive_file("/data/option.szs", "select_quit.bti", &size);
+	}
+	return discPicture(file, size);
+}
+
+bool quitIsUS(const Source& quit) { return isUS(quit, 68, 0x932BE423u); }
+
 // Columns x0 to x1 - 1 of a picture's letters put in the word at x (kept
 // whiter where two overlap); narrowed ones (`narrow` across, 0 for none) are
 // scaled to the menu's letters and centred on its middle row. Their width.
@@ -505,11 +520,10 @@ const ResTIMG* make(bool pack, int* layoutW)
 {
 	const ResTIMG* like = nullptr;
 	const Source tx1 = gamePicture("pause_tx_1", nullptr), tx3 = gamePicture("pause_tx_3", &like);
-	unsigned quitSize = 0, monoSize = 0;
-	u8* quitFile = (u8*)port_disc_archive_file("/data/option.szs", "select_quit.bti", &quitSize);
+	unsigned monoSize = 0;
 	u8* monoFile = (u8*)port_disc_archive_file("/data/option.szs", "select_mono.bti", &monoSize);
-	const Source quit = discPicture(quitFile, quitSize), mono = discPicture(monoFile, monoSize);
-	const bool us = isUS(tx1, 96, 0x64F46869u) && isUS(tx3, 100, 0x7BAC9E8Bu) && isUS(quit, 68, 0x932BE423u)
+	const Source quit = quitPicture(), mono = discPicture(monoFile, monoSize);
+	const bool us = isUS(tx1, 96, 0x64F46869u) && isUS(tx3, 100, 0x7BAC9E8Bu) && quitIsUS(quit)
 	                && isUS(mono, 72, 0xC51053BEu);
 
 	Letters in;
@@ -518,12 +532,15 @@ const ResTIMG* make(bool pack, int* layoutW)
 	bool ok  = false;
 	if (pack) {
 		// the pack's pictures, all at the same scale as its EXIT AREA's (in
-		// another language, only its QUIT, and EXIT AREA for the outline)
+		// another language, only its QUIT, and EXIT AREA for the outline;
+		// Super Mario Eclipse has no EXIT AREA: its QUIT's scale)
+		const Source& base = tx3.img ? tx3 : quit;
 		int w = 0, h = 0;
-		u8* probe = GXPC_TexturePackImage ? GXPC_TexturePackImage(tx3.img, GX_TF_IA4, tx3.w, tx3.h, &w, &h) : nullptr;
+		u8* probe = GXPC_TexturePackImage && base.img ? GXPC_TexturePackImage(base.img, GX_TF_IA4, base.w, base.h, &w, &h)
+		                                              : nullptr;
 		free(probe);
-		in.scale = w % tx3.w == 0 && h == tx3.h * (w / tx3.w) ? w / tx3.w : 0;
-		ok = in.scale >= 2 && in.scale <= kMaxScale && decodePack(tx3, in.scale, in.tx3)
+		in.scale = base.w && w % base.w == 0 && h == base.h * (w / base.w) ? w / base.w : 0;
+		ok = in.scale >= 2 && in.scale <= kMaxScale && (!tx3.img || decodePack(tx3, in.scale, in.tx3))
 		     && decodePack(quit, in.scale, in.quit)
 		     && (!us || (decodePack(tx1, in.scale, in.tx1) && decodePack(mono, in.scale, in.mono)));
 	} else if (us) {
@@ -536,7 +553,7 @@ const ResTIMG* make(bool pack, int* layoutW)
 	// Super Mario Eclipse's menu has no EXIT AREA picture: in another language (the file select's
 	// QUIT not the US one) the item is still that QUIT, in CONTINUE's picture's settings; in English
 	// it stays the QUIT GAME kept here (below)
-	if (ok && !like && !us && !isUS(quit, 68, 0x932BE423u))
+	if (ok && !like && !us && !quitIsUS(quit))
 		gamePicture("pause_tx_1", &like);
 
 	const ResTIMG* art = nullptr;
@@ -562,7 +579,6 @@ const ResTIMG* make(bool pack, int* layoutW)
 	inkFree(in.tx3);
 	inkFree(in.quit);
 	inkFree(in.mono);
-	free(quitFile);
 	free(monoFile);
 	*layoutW = art ? w / in.scale : 0;
 	if (!art) {
@@ -588,11 +604,17 @@ const ResTIMG* make(bool pack, int* layoutW)
 	return art;
 }
 
-// The texture packs (when on) have high-resolution pictures of EXIT AREA.
+// The texture packs (when on) have high-resolution pictures of EXIT AREA (or, in Eclipse, of QUIT).
 bool packHasLetters()
 {
 	const Source tx3 = gamePicture("pause_tx_3", nullptr);
-	return tx3.img && GXPC_TexturePackHas && GXPC_TexturePackHas(tx3.img, GX_TF_IA4, tx3.w, tx3.h);
+	if (!GXPC_TexturePackHas)
+		return false;
+	if (tx3.img)
+		return GXPC_TexturePackHas(tx3.img, GX_TF_IA4, tx3.w, tx3.h);
+	// Super Mario Eclipse (no EXIT AREA) in another language: the pack's picture of its QUIT
+	const Source quit = quitPicture();
+	return quit.img && !quitIsUS(quit) && GXPC_TexturePackHas(quit.img, GX_TF_IA4, quit.w, quit.h);
 }
 
 } // namespace
