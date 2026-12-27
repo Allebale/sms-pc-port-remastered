@@ -1,0 +1,52 @@
+Reason: a mod speeding an actor's animations up or slowing them down (api->actor->set_anim_speed,
+ext/modapi/game/modapi_world.cpp: Brutal Mario's faster enemies, whose moves wait for their animations:
+Pokeys between jumps, Bloopers between steps). port_mactor_anim_speed is 1 for every model no mod
+changed, so nothing else changes.
+
+
+--- a/src/M3DUtil/MActor.cpp
++++ b/src/M3DUtil/MActor.cpp
+@@ -475,8 +475,35 @@
+ 	return unk0;
+ }
+ 
++#ifdef TARGET_PC
++// port: how fast a mod has this model's animations run (api->actor->set_anim_speed), 1 as they are
++extern "C" float port_mactor_anim_speed(const MActor* actor);
++static void portFrameCtrlUpdate(J3DFrameCtrl* ctrl, float speed)
++{
++	if (speed == 1.0f) {
++		ctrl->update();
++		return;
++	}
++	const f32 rate = ctrl->getRate();
++	ctrl->setRate(rate * speed);
++	ctrl->update();
++	ctrl->setRate(rate);
++}
++#endif
++
+ void MActor::frameUpdate()
+ {
++#ifdef TARGET_PC
++	const float speed = port_mactor_anim_speed(this);
++	for (int i = ANM_TYPE_FIRST; i < ANM_TYPE_COUNT; ++i)
++		if (mAnmByType[i] && mAnmByType[i]->getCurIdx() >= 0)
++			portFrameCtrlUpdate(mAnmByType[i]->getFrameCtrl(), speed);
++
++	if (unk10)
++		for (int i = 0; i < MActorGetUnk0(mAnmData); ++i)
++			if (unk10[i]->getCurIdx() >= 0)
++				portFrameCtrlUpdate(unk10[i]->getFrameCtrl(), speed);
++#else
+ 	for (int i = ANM_TYPE_FIRST; i < ANM_TYPE_COUNT; ++i)
+ 		if (mAnmByType[i] && mAnmByType[i]->getCurIdx() >= 0)
+ 			mAnmByType[i]->getFrameCtrl()->update();
+@@ -485,6 +512,7 @@
+ 		for (int i = 0; i < MActorGetUnk0(mAnmData); ++i)
+ 			if (unk10[i]->getCurIdx() >= 0)
+ 				unk10[i]->getFrameCtrl()->update();
++#endif
+ }
+ 
+ void MActor::matAnmFrameUpdate()
