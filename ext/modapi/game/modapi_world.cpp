@@ -1481,6 +1481,8 @@ extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
 		return 0;
 	TObjManager* m  = em;
 	TSpineEnemy* e  = nullptr;
+	if (a->checkLiveFlag(LIVE_FLAG_DEAD)) // a defeated one itself: back again (a respawn)
+		e = dynamic_cast<TSpineEnemy*>(a);
 	for (int i = 0; i < m->mObjNum && !e; i++) {
 		TSpineEnemy* w = dynamic_cast<TSpineEnemy*>(m->unk18[i]);
 		if (w && w != a && w->checkLiveFlag(LIVE_FLAG_DEAD))
