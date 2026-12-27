@@ -1610,6 +1610,52 @@ void alertParams(TParams* params, float scale)
 }
 } // namespace
 
+// ------------------------------------------------------------------ actor->set_anim_speed
+
+namespace {
+struct AnimSpeed {
+	const MActor* model;
+	float speed;
+};
+AnimSpeed s_animSpeed[256];
+int s_animSpeedCount;
+} // namespace
+
+// MActor::frameUpdate (decomp patch zzzzzzzzzzzzzzzzzz-mactor-anim-speed): how fast this model's
+// animations run, 1 as they are
+extern "C" float port_mactor_anim_speed(const MActor* model)
+{
+	for (int i = 0; i < s_animSpeedCount; i++)
+		if (s_animSpeed[i].model == model)
+			return s_animSpeed[i].speed;
+	return 1.0f;
+}
+
+extern "C" int modg_actor_set_anim_speed(SmsObject o, float speed)
+{
+	TLiveActor* a = liveActor(o);
+	MActor* m     = a ? a->getMActor() : nullptr;
+	if (!m)
+		return 0;
+	speed = speed < 0.1f ? 0.1f : speed > 8.0f ? 8.0f : speed;
+	for (int i = 0; i < s_animSpeedCount; i++)
+		if (s_animSpeed[i].model == m) {
+			if (speed == 1.0f)
+				s_animSpeed[i] = s_animSpeed[--s_animSpeedCount];
+			else
+				s_animSpeed[i].speed = speed;
+			return 1;
+		}
+	if (speed == 1.0f)
+		return 1;
+	if (s_animSpeedCount >= 256)
+		return 0;
+	s_animSpeed[s_animSpeedCount].model = m;
+	s_animSpeed[s_animSpeedCount].speed = speed;
+	s_animSpeedCount++;
+	return 1;
+}
+
 extern "C" int modg_actor_set_alertness(SmsObject o, float scale)
 {
 	TLiveActor* a = liveActor(o);
@@ -1670,6 +1716,7 @@ void PortWorldStageSetup()
 	s_scaledCount = 0;
 	s_alertCount  = 0; // (the stage's parameters went with it)
 	s_appearMade  = 0;
+	s_animSpeedCount = 0;
 	PortWorldSparksReset();
 }
 
