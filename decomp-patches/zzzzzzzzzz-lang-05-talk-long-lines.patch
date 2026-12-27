@@ -1,0 +1,171 @@
+Reason: Speech balloons: a line too long for its 30 character boxes or its curve (a language pack's) crashed past mCharBox or lost its last words; it now breaks after its last space and the text flows on
+--- a/src/GC2D/Talk2D2.cpp
++++ b/src/GC2D/Talk2D2.cpp
+@@ -566,6 +566,38 @@
+ // accented letters are single bytes there (á is 0xE1), and were drawn
+ // together with the letter after them. The system font is single-byte.
+ static inline bool Talk2D2LeadByte(char c) { return gpSystemFont->isLeadByte((u8)c); }
++
++// Port: how far a character moves along its balloon line, as makeBoxLine
++// measures it (step is mCharStep).
++static f32 Talk2D2Advance(f32 step, char c)
++{
++	JUTFont::TWidth width;
++	gpSystemFont->getWidthEntry((u8)c, &width);
++	return step * (0.7f * width.field_0x1 + 4.0f);
++}
++
++// Port: whether the next thing in a balloon's text needs a character box
++// that this line, with col boxes used and t of its curve (makeBoxLine's)
++// taken, does not have: a character or a number once all LINE_LENGTH boxes
++// are used, or once the line has passed the end of its curve (makeBoxLine
++// stops drawing after the character that takes t past 1.05). A tag's number
++// is setTagParam's group 2: a stopwatch's eight boxes, or two digits. Line
++// ends and other tags need none.
++static bool Talk2D2LineFull(JSUMemoryInputStream& in, int col, f32 t)
++{
++	bool past = col > 0 && t > 1.05f;
++	u8 next[5] = {};
++	in.peek(next, in.getAvailable() < 5 ? in.getAvailable() : 5);
++	if (next[0] == '\n' || next[0] == '\0')
++		return false;
++	if (next[0] != 0x1a)
++		return col >= TTalk2D2::LINE_LENGTH || past;
++	if (next[2] != 2)
++		return false;
++	u16 tag   = (next[3] << 8) | next[4];
++	int boxes = tag == 0 || tag == 1 || tag == 6 ? 8 : tag <= 4 ? 2 : 0;
++	return boxes > 0 && (col + boxes > TTalk2D2::LINE_LENGTH || past);
++}
+ #else
+ static inline bool Talk2D2LeadByte(char c) { return (u8)c >= 0x80; }
+ #endif
+@@ -1426,13 +1458,90 @@
+ 	mCurrentLine = 0;
+ 	mCharIndex   = 0;
+ 
++#ifdef TARGET_PC
++	// Port: how much of this line's curve its characters take, where the
++	// line can break: just after its last space (the stream position, the
++	// boxes used then, and the colour and speed), and whether the text's
++	// next '\n' joins its lines (the line before it was broken early).
++	f32 lineT      = 0.0f;
++	bool joinNext  = false;
++	int breakLine  = -1;
++	int breakPos   = 0;
++	int breakCol   = 0;
++	u32 breakColor = 0;
++	u8 breakDelay  = 0;
++#endif
++
+ 	while (line < LINE_NUM) {
++#ifdef TARGET_PC
++		// Port: a balloon line has LINE_LENGTH character boxes, and the
++		// game never checked that the text fit them. A longer line ran
++		// past mCharBox, and on a page's last line wrote through whatever
++		// pointers follow it (a pt-br line of 31 letters crashed at Pinna
++		// Park). makeBoxLine also left out whatever went past the end of
++		// the line's curve, so a line of wide letters lost its last words.
++		// A line that is full ends after its last space, as if a '\n' were
++		// there, and the rest goes on the next line or page; a single word
++		// too long for a line breaks where it is. The text's next '\n' is
++		// then a space, so the rest is not left alone on a short line.
++		if (Talk2D2LineFull(in, col, lineT)) {
++			if (breakLine == line) {
++				for (int i = breakCol - 1; i < col; i++)
++					mCharBox[i + line * LINE_LENGTH]->getStringPtr()[0] = '\0';
++				in.skip(breakPos - in.getPosition());
++				mCharColor = breakColor;
++				mCharDelay = breakDelay;
++				col        = breakCol - 1; // the space is not drawn
++			}
++			mLineLength[line] = col == 0 ? 0 : col - 1;
++			col               = 0;
++			lineT             = 0.0f;
++			joinNext          = true;
++			makeBoxLine(line, nullptr);
++			line++;
++			continue;
++		}
++		// A full line's '\n' or tag comes with col at LINE_LENGTH, one box
++		// past the line (and past mCharBox on the last line); only
++		// characters write to dst, and they always have a box.
++		char* dst = mCharBox[(col < LINE_LENGTH ? col : 0) + line * LINE_LENGTH]
++		                ->getStringPtr();
++#else
+ 		char* dst = mCharBox[col + line * LINE_LENGTH]->getStringPtr();
++#endif
+ 
+ 		s8 c = in.readS8();
+ 
+ 		switch (c) {
+ 		case '\n':
++#ifdef TARGET_PC
++			if (joinNext) {
++				joinNext = false;
++				if (col == 0)
++					break; // nothing yet on this line: it just goes on
++				if (col < LINE_LENGTH && lineT <= 1.05f) {
++					// a space, which the line can break after
++					dst[0]  = ' ';
++					dst[1]  = '\0';
++					int idx = col + line * LINE_LENGTH;
++					mCharBox[idx]->setGradColor(mCharColor, mCharColor);
++					mCharBox[idx]->setBlackWhite(mCharColor & 0xffffff00,
++					                             mCharColor);
++					mCharDelays[mCharIndex] = mCharDelay;
++					mCharIndex              = idx;
++					lineT += Talk2D2Advance(mCharStep, ' ');
++					breakLine  = line;
++					breakPos   = in.getPosition();
++					breakCol   = col + 1;
++					breakColor = mCharColor;
++					breakDelay = mCharDelay;
++					col++;
++					break;
++				}
++				// a full line ends here, as written
++			}
++			lineT = 0.0f;
++#endif
+ 			mLineLength[line] = col == 0 ? 0 : col - 1;
+ 			col               = 0;
+ 			makeBoxLine(line, nullptr);
+@@ -1450,7 +1559,20 @@
+ 			break;
+ 
+ 		case 0x1a:
++#ifdef TARGET_PC
++			// Port: the box is unused, and past the line when it is full.
++		{
++			int from = col;
++			setTagParam(in,
++			    *mCharBox[(col < LINE_LENGTH ? col : 0) + line * LINE_LENGTH],
++			    &col, &line);
++			for (int i = from; i < col; i++)
++				lineT += Talk2D2Advance(mCharStep,
++				    mCharBox[i + line * LINE_LENGTH]->getStringPtr()[0]);
++		}
++#else
+ 			setTagParam(in, *mCharBox[col + line * LINE_LENGTH], &col, &line);
++#endif
+ 			break;
+ 
+ 		default: {
+@@ -1464,6 +1586,16 @@
+ 			} else {
+ 				dst[1] = '\0';
+ 			}
++#ifdef TARGET_PC
++			lineT += Talk2D2Advance(mCharStep, dst[0]);
++			if (dst[0] == ' ' && col > 0) {
++				breakLine  = line;
++				breakPos   = in.getPosition();
++				breakCol   = col + 1;
++				breakColor = mCharColor;
++				breakDelay = mCharDelay;
++			}
++#endif
+ 
+ 			int idx = col + line * LINE_LENGTH;
+ 			mCharBox[idx]->setGradColor(mCharColor, mCharColor);

@@ -1,0 +1,95 @@
+Reason: in a custom level, Mario was stopped or shoved by the World editor's enemy walls (BG type 0x400, ONLY_MARIO_PHASES_THROUGH): the game's own wall test pushes him out of every wall it touches before his code asks whether the wall lets him through. Mario's wall tests in a custom level (ext/levels' port_levels_in) now pass flag 0x80, which leaves such walls out of the test; enemies and everything else are still kept out. Other levels: nothing changes.
+
+diff -ru a/src/Map/MapCheck.cpp b/src/Map/MapCheck.cpp
+--- a/src/Map/MapCheck.cpp	2026-12-05 09:45:22.463933785 +0100
++++ b/src/Map/MapCheck.cpp	2026-12-05 09:45:36.105052235 +0100
+@@ -41,6 +41,13 @@
+ 	    && r31->isWaterSurface())
+ 		return false;
+ 
++#ifdef TARGET_PC
++	// (port) Mario's own wall tests in a custom level (0x80: MarioMove.cpp's marioWallFlags): walls
++	// only Mario phases through (the World editor's enemy walls) neither stop nor move him
++	if ((flags & 0x80) && r31->isMarioThrough())
++		return false;
++#endif
++
+ 	f32 cx = r29->mCenter.x;
+ 	f32 cy = r29->mCenter.y;
+ 	f32 cz = r29->mCenter.z;
+diff -ru a/src/Player/MarioMove.cpp b/src/Player/MarioMove.cpp
+--- a/src/Player/MarioMove.cpp	2026-12-05 09:45:22.465882048 +0100
++++ b/src/Player/MarioMove.cpp	2026-12-05 09:45:36.108040003 +0100
+@@ -25,6 +25,16 @@
+ #ifdef TARGET_PC
+ #include <sms_modhook.h>
+ #include <sms_modhook.h>
++
++#ifdef TARGET_PC
++extern "C" int port_levels_in(void) __attribute__((weak)); // ext/levels: a custom level is being played
++// (port) The flags for Mario's own wall tests: in a custom level, 0x80 (MapCheck.cpp) leaves out walls only
++// Mario phases through (BG type 0x400, the World editor's enemy walls), which the game pushed him out of all
++// the same; elsewhere none, as the game has it.
++static inline u32 marioWallFlags() { return port_levels_in && port_levels_in() ? 0x80 : 0; }
++#else
++static inline u32 marioWallFlags() { return 0; }
++#endif
+ #endif
+ 
+ f32 TMario::getJumpAccelControl() const
+@@ -289,7 +299,7 @@
+ 	TBGCheckData* result = nullptr;
+ 	f32 bestDist         = radius;
+ 
+-	TBGWallCheckRecord record(pos->x, pos->y + yOff, pos->z, radius, 4, 0);
++	TBGWallCheckRecord record(pos->x, pos->y + yOff, pos->z, radius, 4, marioWallFlags());
+ 
+ 	if (gpMap->isTouchedWallsAndMoveXZ(&record) == true) {
+ 		for (int i = 0; i < record.mResultWallsNum; i++) {
+@@ -1902,7 +1912,7 @@
+ 		unk15C = 50.0f;
+ 
+ 	TBGWallCheckRecord record(mPosition.x, mPosition.y + 60.0f, mPosition.z,
+-	                          unk15C, 2, 0);
++	                          unk15C, 2, marioWallFlags());
+ 
+ 	({ typedef __typeof__(gpMap->isTouchedWallsAndMoveXZ(&record)) sms_mod_r_; void* sms_mod_t_ = SMS_MOD_SITE(0x80250638); if (sms_mod_t_) ((__typeof__(sms_mod_as_free(static_cast<sms_mod_r_ (TMap::*)(TBGWallCheckRecord*) const>(&TMap::isTouchedWallsAndMoveXZ))))sms_mod_t_)(gpMap, &record); else gpMap->isTouchedWallsAndMoveXZ(&record); });
+ 	if (!isInvincible()) {
+@@ -1944,7 +1954,7 @@
+ 	}
+ 
+ 	record.set(mPosition.x, mPosition.y + 30.0f, mPosition.z, unk15C * 0.5f, 1,
+-	           0);
++	           marioWallFlags());
+ 	({ typedef __typeof__(gpMap->isTouchedWallsAndMoveXZ(&record)) sms_mod_r_; void* sms_mod_t_ = SMS_MOD_SITE(0x80250974); if (sms_mod_t_) ((__typeof__(sms_mod_as_free(static_cast<sms_mod_r_ (TMap::*)(TBGWallCheckRecord*) const>(&TMap::isTouchedWallsAndMoveXZ))))sms_mod_t_)(gpMap, &record); else gpMap->isTouchedWallsAndMoveXZ(&record); });
+ 	if (!isInvincible()) {
+ 		for (int i = 0; i < record.mResultWallsNum; ++i)
+diff -ru a/src/Player/MarioPhysics.cpp b/src/Player/MarioPhysics.cpp
+--- a/src/Player/MarioPhysics.cpp	2026-12-05 09:45:22.465964979 +0100
++++ b/src/Player/MarioPhysics.cpp	2026-12-05 09:45:36.108304644 +0100
+@@ -14,6 +14,16 @@
+ #ifdef TARGET_PC
+ #include <sms_modhook.h>
+ #include <sms_modhook.h>
++
++#ifdef TARGET_PC
++extern "C" int port_levels_in(void) __attribute__((weak)); // ext/levels: a custom level is being played
++// (port) The flags for Mario's own wall tests: in a custom level, 0x80 (MapCheck.cpp) leaves out walls only
++// Mario phases through (BG type 0x400, the World editor's enemy walls), which the game pushed him out of all
++// the same; elsewhere none, as the game has it.
++static inline u32 marioWallFlags() { return port_levels_in && port_levels_in() ? 0x80 : 0; }
++#else
++static inline u32 marioWallFlags() { return 0; }
++#endif
+ #endif
+ 
+ void TMario::playerRefrection(int param_1)
+@@ -131,7 +141,7 @@
+ 		return;
+ 
+ 	TBGWallCheckRecord rec(getPosition().x, getPosition().y - 10.0f,
+-	                       getPosition().z, descentSp, 1, 0);
++	                       getPosition().z, descentSp, 1, marioWallFlags());
+ 	if (!({ typedef __typeof__(gpMap->isTouchedWallsAndMoveXZ(&rec)) sms_mod_r_; void* sms_mod_t_ = SMS_MOD_SITE(0x8025762C); sms_mod_t_ ? (SMS_MOD_GPR(31, this), ((__typeof__(sms_mod_as_free(static_cast<sms_mod_r_ (TMap::*)(TBGWallCheckRecord*) const>(&TMap::isTouchedWallsAndMoveXZ))))sms_mod_t_)(gpMap, &rec)) : gpMap->isTouchedWallsAndMoveXZ(&rec); }))
+ 		return;
+ 

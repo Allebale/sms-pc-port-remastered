@@ -151,6 +151,12 @@ extern "C" int port_ext_player_aim(void* mario, short* yaw, short* tilt)
 	return 0;
 }
 
+extern "C" int port_ext_player_ground_tilt(void* mario)
+{
+	EACH(playerGroundTilt) if (s_ext[i]->playerGroundTilt(mario)) return 1;
+	return 0;
+}
+
 extern "C" void port_ext_pad_read(void* status)
 {
 	EACH(padRead) s_ext[i]->padRead(status);
@@ -312,6 +318,53 @@ extern "C" void port_ext_episode_shine(int shineStage, int episode, int* shine)
 	EACH(episodeShine) s_ext[i]->episodeShine(shineStage, episode, shine);
 }
 
+extern "C" const char* port_ext_episode_name(int shineStage, int episode)
+{
+	EACH(episodeName) if (const char* name = s_ext[i]->episodeName(shineStage, episode)) return name;
+	return 0;
+}
+
+extern "C" void port_ext_flags_saving(int begin)
+{
+	EACH(flagsSaving) s_ext[i]->flagsSaving(begin);
+}
+
+extern "C" const char* port_ext_stage_name(int area)
+{
+	EACH(stageName) if (const char* n = s_ext[i]->stageName(area)) return n;
+	return nullptr;
+}
+
+extern "C" int port_ext_area_episodes(int area)
+{
+	EACH(areaEpisodes) if (int n = s_ext[i]->areaEpisodes(area)) return n;
+	return 0;
+}
+
+extern "C" const char* port_ext_area_episode_name(int area, int episode)
+{
+	EACH(areaEpisodes) if (s_ext[i]->areaEpisodes(area) && s_ext[i]->areaEpisodeName)
+		return s_ext[i]->areaEpisodeName(area, episode);
+	return nullptr;
+}
+
+extern "C" int port_ext_area_episode_got(int area, int episode)
+{
+	EACH(areaEpisodes) if (s_ext[i]->areaEpisodes(area) && s_ext[i]->areaEpisodeGot)
+		return s_ext[i]->areaEpisodeGot(area, episode);
+	return 0;
+}
+
+extern "C" int port_ext_area_music(int area)
+{
+	EACH(areaMusic) {
+		int music = s_ext[i]->areaMusic(area);
+		if (music >= 0)
+			return music;
+	}
+	return -1;
+}
+
 extern "C" void port_ext_episode_select(int area, int* offered, int* first, int maxOffered)
 {
 	EACH(episodeSelect) s_ext[i]->episodeSelect(area, offered, first, maxOffered);
@@ -392,9 +445,55 @@ extern "C" int port_ext_music(unsigned* id, int start)
 	return 0;
 }
 
+// A message's text given by an extension (port_ext_set_talk_text): the talk balloon shows it in place of
+// the message's own, its words wrapped to the balloon's 30-character lines; for this message only.
+static char s_talkText[1024];
+static int s_talkTextOn;
+
+extern "C" void port_ext_set_talk_text(const char* text)
+{
+	s_talkTextOn = 0;
+	if (!text || !*text)
+		return;
+	const int kWidth = 30, kEnd = (int)sizeof s_talkText - 2;
+	int at = 0, col = 0;
+	for (const char* p = text; *p && at < kEnd;) {
+		if (*p == '\n') { // a line of the text's own
+			s_talkText[at++] = '\n', col = 0, p++;
+			continue;
+		}
+		if (*p == ' ') {
+			p++;
+			continue;
+		}
+		int word = 0;
+		while (p[word] && p[word] != ' ' && p[word] != '\n')
+			word++;
+		if (word > kWidth)
+			word = kWidth;
+		if (col > 0 && col + 1 + word > kWidth)
+			s_talkText[at++] = '\n', col = 0;
+		else if (col > 0)
+			s_talkText[at++] = ' ', col++;
+		for (int k = 0; k < word && at < kEnd; k++, col++) {
+			const unsigned char c = (unsigned char)p[k];
+			s_talkText[at++] = c >= 0x20 && c < 0x7f ? (char)c : '?'; // one byte a character
+		}
+		p += word;
+	}
+	s_talkText[at] = 0;
+	s_talkTextOn   = at > 0;
+}
+
+extern "C" const char* port_ext_talk_text(void) { return s_talkTextOn ? s_talkText : 0; }
+
 extern "C" void port_ext_talk(int what, void* npc, unsigned* message, unsigned flags)
 {
+	if (what != PORT_TALK_START) // a new message, or the talk's end: its own text unless told again (the
+		s_talkTextOn = 0;            // start may come after the first message is set up)
 	EACH(talk) s_ext[i]->talk(what, npc, message, flags);
+	if (what == PORT_TALK_START && s_talkTextOn)
+		port_talk_show_given_text(); // its balloon set up with the text now (Talk2D2.cpp)
 }
 
 extern "C" void port_ext_demo_camera_end(const char* name, void* actor, int forced)

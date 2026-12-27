@@ -16,6 +16,11 @@
 #include <Camera/CameraMapTool.hpp>
 #include <Camera/CubeManagerBase.hpp>
 #include <GC2D/MessageUtil.hpp>
+#include <GC2D/GCConsole2.hpp>
+#include <JSystem/J2D/J2DTextBox.hpp>
+#include <JSystem/J2D/J2DWindow.hpp>
+#include <JSystem/JSupport/JSUMemoryInputStream.hpp>
+#include <JSystem/JSupport/JSUMemoryOutputStream.hpp>
 #include <GC2D/ShineTable.hpp>
 #include <JSystem/JKernel/JKRFileLoader.hpp>
 #include <JSystem/JDrama/JDRNameRefGen.hpp>
@@ -86,6 +91,8 @@ extern "C" int port_coop_view_rect(int view, float* r);
 extern "C" int modg_player_view(int player, float* r) { return port_coop_view_rect(player, r); }
 
 void PortWorldTick();       // modapi_world.cpp: each tick (the water drops kept as far as asked)
+static void applyPendingTints(); // game->object_set_tint's asked before the object's model was made
+static void clearPendingTints();
 void PortWorldStageSetup(); // ...a new stage (its actors' model scales gone)
 
 namespace {
@@ -148,6 +155,7 @@ void frame()
 	static uint32_t s_frame;
 	if (gameMode() != SMS_MODE_STAGE)
 		s_stageReady = false;
+	applyPendingTints();
 	stageStart();
 	watchModeAndPause();
 	modh_frame(s_frame++, gameMode());
@@ -185,6 +193,7 @@ void afterMovement()
 void stageSetup()
 {
 	PortWorldStageSetup();
+	applyPendingTints();
 	s_stageReady  = true;
 	s_tick        = 0;
 	s_started     = false;
@@ -324,6 +333,8 @@ void moveStage() { s_stageReady = false; }
 void chooseStageLoad()
 {
 	port_ext_clear_model_tints(); // game->object_set_tint's: the models go with the stage
+	clearPendingTints();          // ...and the actors
+	modg_parts_forget();          // api->parts' hidden joints and worn parts, likewise
 	if (!modh_wants(SMS_EV_STAGE_LOADING))
 		return;
 	TGameSequence& cur  = gpApplication.mCurrArea;
@@ -405,6 +416,14 @@ unsigned hiddenPlayerParts(void* m)
 	return s_hiddenParts[i];
 }
 
+// player->set_ground_tilt: each player's Mario drawn laid along the ground (calcBaseMtx's slide pose)
+bool s_groundTilt[2];
+int playerGroundTilt(void* m)
+{
+	const int i = PortPlayerIndex(m);
+	return m && m == (void*)PortPlayerMario(i) && s_groundTilt[i] ? 1 : 0;
+}
+
 int playerAim(void* m, short* yaw, short* tilt)
 {
 	const int i = PortPlayerIndex(m);
@@ -415,8 +434,26 @@ int playerAim(void* m, short* yaw, short* tilt)
 	return 1;
 }
 
+// player->set_hidden_parts' SMS_PLAYER_PART_CAP: his cap and the hair drawn without it (TMarioCap's first two
+// models) left out as he is entered for drawing, in every view, unless he wears the diving helmet. The cap
+// shows them again as it works out his next frame, so this is done each time.
+void hideCap(void* m)
+{
+	const int i = PortPlayerIndex(m);
+	TMario* mario = (TMario*)m;
+	if (!m || i < 0 || i > 1 || m != (void*)PortPlayerMario(i) || !(s_hiddenParts[i] & PORT_PLAYER_PART_CAP))
+		return;
+	TMarioCap* cap = mario->mCap;
+	if (!cap || cap->isModelActive(TMarioCap::E_CAP_MODEL_HELMET))
+		return;
+	for (int k = 0; k < 2; k++)
+		if (cap->unk10[k] && cap->unk10[k]->getModelData())
+			cap->unk10[k]->getModelData()->onFlag1OnAllShapes();
+}
+
 int hidePlayerModel(void* m)
 {
+	hideCap(m);
 	if (!modh_wants(SMS_EV_HIDE_PLAYER_MODEL))
 		return 0;
 	if (PortPlayers() == 2 && PortPlayerIndex(m) != PortViewer())
@@ -620,6 +657,9 @@ void vecOf(SmsVec3* v, const JGeometry::TVec3<f32>& p) { setVec(v, p.x, p.y, p.z
 // The game mode and the pause, as they change (SMS_EV_MODE_CHANGED,
 // SMS_EV_PAUSE), from the top of each frame.
 int s_lastMode = -1, s_pauseKind = -1;
+} // namespace
+extern "C" void port_music_pause(int paused); // platform/audio/port_clips.cpp
+namespace {
 
 int pauseKind()
 {
@@ -640,6 +680,7 @@ void watchModeAndPause()
 	const int mode = gameMode();
 	if (mode != s_lastMode) {
 		port_ext_clear_model_tints(); // the models went with the stage
+		modg_parts_forget();
 		if (s_lastMode >= 0 && modh_wants(SMS_EV_MODE_CHANGED)) {
 			SmsEvMode ev;
 			ev.from = s_lastMode;
@@ -664,6 +705,7 @@ void watchModeAndPause()
 			modh_dispatch(SMS_EV_PAUSE, &ev, sizeof ev);
 		}
 		s_pauseKind = kind;
+		port_music_pause(kind >= 0); // a mod's music held still while paused (platform/audio/port_clips.cpp)
 	}
 }
 
@@ -1015,9 +1057,12 @@ void talk(int what, void* npc, unsigned* message, unsigned flags)
 	ev.npc     = npc ? obj((TBaseNPC*)npc) : 0;
 	ev.message = message ? *message : 0;
 	ev.last    = what == PORT_TALK_MESSAGE && (flags & 1) ? 1 : 0;
+	ev.text    = 0;
 	modh_dispatch(SMS_EV_TALK, &ev, sizeof ev);
 	if (message)
 		*message = ev.message;
+	if (what != PORT_TALK_END && ev.text)
+		port_ext_set_talk_text(ev.text);
 }
 
 void demoCameraEnd(const char* name, void* actor, int forced)
@@ -1182,10 +1227,10 @@ const char* shineModel(void* p, void* k, int collected)
 	return keepModelFile(k, ev.model, "SMS_EV_SHINE_SETUP");
 }
 
-// The coins' models SmsEvItemSetup.game_model names (SMS_GAME_MODEL_*), files
-// of the stage's map objects' folder. (The Shine's shine.bmd does not show on
-// a coin, so it is not one of them.)
-const char* const kGameModels[] = {0, "coin.bmd", "coin_red.bmd", "coin_blue.bmd"};
+// The models SmsEvItemSetup.game_model names (SMS_GAME_MODEL_*), files of the
+// stage's map objects' folder. The Shine's has three joints: it shows on a coin
+// since a model of several joints is placed whole (patch zzzzz-ext-36).
+const char* const kGameModels[] = {0, "coin.bmd", "coin_red.bmd", "coin_blue.bmd", "shine.bmd"};
 
 // A coin makes its model (SMS_EV_ITEM_SETUP): one of a mod's files, another
 // coin's, or its own. A blue coin's number and flag as TCoinBlue::load reads
@@ -1219,7 +1264,7 @@ const char* objectModel(void* p, void* k, const char* name)
 	if (ev.model && ev.model[0])
 		if (const char* mine = keepModelFile(k, ev.model, "SMS_EV_ITEM_SETUP"))
 			return mine;
-	if (ev.game_model <= SMS_GAME_MODEL_NONE || ev.game_model > SMS_GAME_MODEL_BLUE_COIN)
+	if (ev.game_model <= SMS_GAME_MODEL_NONE || ev.game_model > SMS_GAME_MODEL_SHINE)
 		return 0;
 	const char* file = kGameModels[ev.game_model];
 	if (!strcmp(file, name))
@@ -1264,6 +1309,8 @@ void episodeShine(int shineStage, int episode, int* shine)
 	if (ev.shine >= -1 && ev.shine < 120)
 		*shine = ev.shine;
 }
+
+const char* episodeName(int shineStage, int episode); // below, with the worlds
 
 void timer(int what, int time)
 {
@@ -1361,12 +1408,14 @@ struct Register {
 		e.shineModel          = shineModel;
 		e.yoshiEgg            = yoshiEgg;
 		e.episodeShine        = episodeShine;
+		e.episodeName         = episodeName;
 		e.fileStarting        = fileStarting;
 		e.fileMenu            = fileMenu;
 		e.episodeSelect       = episodeSelect;
 		e.shineTouch          = shineTouch;
 		e.objectModel         = objectModel;
 		e.playerAim           = playerAim;
+		e.playerGroundTilt    = playerGroundTilt;
 		e.hiddenPlayerParts   = hiddenPlayerParts;
 		port_ext_register(&s_extension);
 	}
@@ -1518,13 +1567,19 @@ extern "C" uint32_t modg_hud_hidden(void)
 	return port_hud_hidden();
 }
 
+// An object's model, or null: an actor's that has made it (a coin has none yet
+// at SMS_EV_ITEM_SETUP; TLiveActor::getModel reads it through the MActor).
+static J3DModel* objectModelOf(SmsObject o)
+{
+	JDrama::TNameRef* r = o ? ref(o) : 0;
+	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
+	return a && a->getMActor() ? a->getMActor()->getModel() : 0;
+}
+
 // One colour of every material of an object's model (game->object_set_color).
 extern "C" int modg_object_set_color(SmsObject o, int which, SmsColor c)
 {
-	JDrama::TNameRef* r = o ? ref(o) : 0;
-	J3DModel* model     = 0;
-	if (TLiveActor* a = r ? dynamic_cast<TLiveActor*>(r) : 0)
-		model = a->getMActor() ? a->getMActor()->getModel() : a->getModel();
+	J3DModel* model = objectModelOf(o);
 	if (!model || !model->getModelData() || which < SMS_COLOR_MATERIAL || which > SMS_COLOR_TEV2)
 		return 0;
 	J3DModelData* data = model->getModelData();
@@ -1547,16 +1602,61 @@ extern "C" int modg_object_set_color(SmsObject o, int which, SmsColor c)
 
 // One object drawn in a colour of its own (game->object_set_tint): its
 // J3DModel's shape packets, which its model data shares with no one.
-extern "C" int modg_object_set_tint(SmsObject o, SmsColor c)
+static int tintModel(J3DModel* model, SmsColor c)
 {
-	JDrama::TNameRef* r = o ? ref(o) : 0;
-	J3DModel* model     = 0;
-	if (TLiveActor* a = r ? dynamic_cast<TLiveActor*>(r) : 0)
-		model = a->getMActor() ? a->getMActor()->getModel() : a->getModel();
 	if (!model || !model->getModelData() || !model->getShapePacketArray())
 		return 0;
 	port_ext_set_model_tint(model, model->getShapePacketArray(),
 	                        (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket)), c);
+	return 1;
+}
+
+// Tints asked for an actor that has no model yet (a coin at SMS_EV_ITEM_SETUP):
+// kept, and given to its model once it has made it (the stage's setup, the
+// next frame), until the stage changes. The stage's actors stay till then.
+namespace {
+struct PendingTint {
+	TLiveActor* actor;
+	SmsColor color;
+};
+const int kMaxPendingTints = 256;
+PendingTint s_pendingTints[kMaxPendingTints];
+int s_pendingTintCount;
+} // namespace
+
+static void applyPendingTints()
+{
+	int kept = 0;
+	for (int i = 0; i < s_pendingTintCount; i++) {
+		const PendingTint& t = s_pendingTints[i];
+		if (t.actor->getMActor())
+			tintModel(t.actor->getMActor()->getModel(), t.color);
+		else
+			s_pendingTints[kept++] = t;
+	}
+	s_pendingTintCount = kept;
+}
+
+static void clearPendingTints() { s_pendingTintCount = 0; }
+
+extern "C" int modg_object_set_tint(SmsObject o, SmsColor c)
+{
+	JDrama::TNameRef* r = o ? ref(o) : 0;
+	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
+	if (!a)
+		return 0;
+	if (a->getMActor())
+		return tintModel(a->getMActor()->getModel(), c);
+	for (int i = 0; i < s_pendingTintCount; i++)
+		if (s_pendingTints[i].actor == a) {
+			s_pendingTints[i].color = c; // 0 too: it then takes none
+			return 1;
+		}
+	if (!(c & 0xFF) || s_pendingTintCount >= kMaxPendingTints)
+		return (c & 0xFF) ? 0 : 1;
+	s_pendingTints[s_pendingTintCount].actor = a;
+	s_pendingTints[s_pendingTintCount].color = c;
+	s_pendingTintCount++;
 	return 1;
 }
 
@@ -1676,6 +1776,21 @@ extern "C" int modg_player_set_velocity(const SmsVec3* vel)
 	return 1;
 }
 
+// player->set_slide_velocity: the game's own slide (doSliding/slideProcess move him by mSlideVelX/Z and stop the slide on
+// flat ground once it has died away; mVel and mForwardVel follow it there)
+extern "C" int modg_player_set_slide_velocity(const SmsVec3* vel)
+{
+	TMario* m = mario();
+	if (!m || !vel)
+		return 0;
+	m->mSlideVelX = vel->x;
+	m->mSlideVelZ = vel->z;
+	m->mVel.x     = vel->x;
+	m->mVel.z     = vel->z;
+	m->mForwardVel = sqrtf(vel->x * vel->x + vel->z * vel->z);
+	return 1;
+}
+
 extern "C" int modg_player_set_forward_speed(float speed)
 {
 	TMario* m = mario();
@@ -1762,6 +1877,70 @@ extern "C" int modg_player_set_aim(int on, float yaw, float pitch)
 			m->mModelFaceAngle = m->mFaceAngle.y; // facing the way he moves again
 	}
 	return mario() ? 1 : 0;
+}
+
+// player->set_ground_tilt: he is drawn laid along the ground, as in the game's own slides
+extern "C" int modg_player_set_ground_tilt(int on)
+{
+	s_groundTilt[PortPlayerNow()] = on != 0;
+	return mario() ? 1 : 0;
+}
+
+// game->fludd_says: the HUD's FLUDD balloon (TGCConsole2's, as startAppearBalloon opens it for the game's
+// own hints) with a mod's text in place of a message's. The balloon's update reads the text from unk3D4
+// two letters a tick, so it stays in s_fluddText while it is up; a mod's next text while it is up is written
+// over it at once (no closing and opening between: a count of 3, 2, 1). Its priority (unk3F0) is the lowest, so a
+// game message wanting the balloon closes it and comes up after (startAppearBalloon's queue, unk3F4).
+static char s_fluddText[0x400];
+extern "C" int modg_fludd_says(const char* text, float seconds)
+{
+	TMarDirector* d = s_stageReady ? gpMarDirector : 0;
+	TGCConsole2* c  = d ? d->getConsole() : 0;
+	if (!c || !text || !c->unk3B0 || !c->unk3B4 || !c->unk3B8 || !c->unk3D4 || !c->unk3D8 || !c->unk3DC
+	    || d->mState == TMarDirector::STATE_UNK5)
+		return 0;
+	// a mod's text up already (appearing, being written or shown, not closing): the new one written over it at once
+	const bool over = c->unk10 >= 1 && c->unk10 <= 3 && c->unk3E0 == 0xFFFFFFFE && c->unk3F4 == 0xFFFFFFFF;
+	if (c->unk10 != 0 && !over)
+		return 0;
+	memset(s_fluddText, 0, sizeof s_fluddText);
+	size_t n = 0;
+	for (const char* q = text; *q && n < sizeof s_fluddText - 2; q++) {
+		const unsigned char ch = (unsigned char)*q;
+		if (ch == '\n' || (ch >= 0x20 && ch < 0x7F && ch != '@' && ch != '#' && ch != '%' && ch != '$' && ch != '+'
+		                    && ch != '<' && ch != '>')) // (the balloon colours a word after those)
+			s_fluddText[n++] = (char)ch;
+	}
+	if (over) {
+		memset(c->unk3B4->getStringPtr(), 0, 0x400);
+		memset(c->unk3B8->getStringPtr(), 0, 0x400);
+		((JSUMemoryOutputStream*)c->unk3D8)->setBuffer(c->unk3B4->getStringPtr(), 0x400);
+		((JSUMemoryOutputStream*)c->unk3DC)->setBuffer(c->unk3B8->getStringPtr(), 0x400);
+		((JSUMemoryInputStream*)c->unk3D4)->setBuffer(s_fluddText, 0x400);
+		int frames = seconds > 0 ? (int)(seconds * 30.0f) : (int)(n * c->unk3EC + c->unk3E8);
+		c->unk3E4 = frames > 0 ? frames : 1;
+		if (c->unk10 != 1)
+			c->unk10 = 2;
+		return 1;
+	}
+	c->unk3F0 = 1;
+	c->unk3B0->setAlpha(0);
+	c->unk3B0->show();
+	JUTRect contents = JUTRect(c->unk3B0->getContentsBounds());
+	c->unk3B0->resize(c->unk3BC.getWidth(), c->unk3BC.getHeight() - contents.getHeight());
+	c->unk3B0->add(0, contents.getHeight());
+	((JSUMemoryOutputStream*)c->unk3D8)->setBuffer(c->unk3B4->getStringPtr(), 0x400);
+	((JSUMemoryOutputStream*)c->unk3DC)->setBuffer(c->unk3B8->getStringPtr(), 0x400);
+	((JSUMemoryInputStream*)c->unk3D4)->setBuffer(s_fluddText, 0x400);
+	c->unk3E0 = 0xFFFFFFFE; // (no message of the game's)
+	c->unk3F8 = 1;
+	int frames = seconds > 0 ? (int)(seconds * 30.0f) : (int)(n * c->unk3EC + c->unk3E8);
+	c->unk3E4 = frames > 0 ? frames : 1;
+	c->unk48  = 1;
+	c->unk14  = 0;
+	c->unk10  = 1;
+	SMSGetMSound()->startSoundSystemSE(0x88B0, 0, nullptr, 0); // (FLUDD's voice, as his hints start)
+	return 1;
 }
 
 // player->set_hidden_parts (API 1.5 beta 8): parts of him left out, the rest drawn
@@ -2085,11 +2264,128 @@ extern "C" int modg_world_shine_episode(int shine, int* area)
 	return -1;
 }
 
+// API 1.8 beta 4 (world->set_episode_name): episodes' names as mods have them,
+// in the game's text, by world (SMS_getShineStage's 2..8) and episode. One
+// name an episode, the one set last; its mod's until it unloads.
+namespace {
+enum { kNamedWorlds = 7, kNameBytes = 128 };
+char s_episodeNames[kNamedWorlds][8][kNameBytes];
+const void* s_episodeNameOwners[kNamedWorlds][8];
+
+// One UTF-8 letter at *p (advanced past it; a broken sequence is one byte):
+// its code point, or -1.
+long utf8Next(const u8*& p)
+{
+	const u8 c = *p++;
+	if (c < 0x80)
+		return c;
+	int more  = c >= 0xF8 ? -1 : c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : c >= 0xC2 ? 1 : -1;
+	long code = more == 3 ? c & 7 : more == 2 ? c & 15 : c & 31;
+	if (more < 0)
+		return -1;
+	const u8* q = p;
+	for (; more > 0; more--, q++) {
+		if ((*q & 0xC0) != 0x80)
+			return -1; // p stays after the lead byte: the next letter is read as it is
+		code = code << 6 | (*q & 0x3F);
+	}
+	p = q;
+	return code;
+}
+
+// UTF-8 into the game's text (its message banks' letters are Latin-1): one
+// line (line breaks as spaces), no control characters (0x1A starts the
+// banks' escapes), letters the font lacks as '?', curly quotes, dashes and
+// the ellipsis as plain ones.
+void gameText(char* out, int n, const char* utf8)
+{
+	int len      = 0;
+	const u8* p  = (const u8*)utf8;
+	while (*p && len + 1 < n) {
+		const long c = utf8Next(p);
+		const char* put = 0;
+		char one[2]     = {0, 0};
+		if (c == 0x2018 || c == 0x2019 || c == 0x201A || c == 0x2032)
+			put = "'";
+		else if (c == 0x201C || c == 0x201D || c == 0x201E || c == 0x2033)
+			put = "\"";
+		else if (c == 0x2010 || c == 0x2011 || c == 0x2012 || c == 0x2013 || c == 0x2014 || c == 0x2212)
+			put = "-";
+		else if (c == 0x2026)
+			put = "...";
+		else if (c == 0xA0 || c == 0x2002 || c == 0x2003 || c == 0x2009 || c == 0x202F)
+			put = " ";
+		else if (c == '\n' || c == '\r' || c == '\t')
+			put = len && out[len - 1] != ' ' ? " " : ""; // one line
+		else if (c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0xAD || c == 0x200B || c == 0xFEFF)
+			continue; // other control characters, soft hyphens, zero-width ones
+		else if (c >= 0 && c <= 0xFF)
+			one[0] = (char)c, put = one;
+		else
+			put = "?";
+		const int k = (int)strlen(put);
+		if (len + k + 1 > n)
+			break;
+		memcpy(out + len, put, k);
+		len += k;
+	}
+	out[len] = 0;
+}
+
+// The name slot of a world's episode (any of its areas), or -1.
+int episodeSlot(int area, int episode)
+{
+	const int w = worldIndex(area);
+	return episodeTable(area) && w >= 2 && w <= 8 && episode >= 0 && episode < 8 ? (w - 2) * 8 + episode : -1;
+}
+
+// PortExtension::episodeName: a mod's name for the episode, or null.
+const char* episodeName(int shineStage, int episode)
+{
+	if (shineStage < 2 || shineStage > 8 || episode < 0 || episode >= 8)
+		return 0;
+	const char* name = s_episodeNames[shineStage - 2][episode];
+	return name[0] ? name : 0;
+}
+} // namespace
+
+extern "C" int modg_world_set_episode_name(const void* owner, int area, int episode, const char* utf8)
+{
+	const int slot = episodeSlot(area, episode);
+	if (slot < 0)
+		return 0;
+	char* name         = s_episodeNames[slot / 8][slot % 8];
+	const void*& whose = s_episodeNameOwners[slot / 8][slot % 8];
+	if (!utf8 || !*utf8) {
+		if (name[0] && whose != owner)
+			return 0; // another mod's
+		name[0] = 0;
+		whose   = 0;
+		return 1;
+	}
+	gameText(name, kNameBytes, utf8);
+	whose = name[0] ? owner : 0;
+	return 1;
+}
+
+extern "C" void modg_world_forget_episode_names(const void* owner)
+{
+	for (int w = 0; w < kNamedWorlds; w++)
+		for (int i = 0; i < 8; i++)
+			if (s_episodeNameOwners[w][i] == owner) {
+				s_episodeNames[w][i][0] = 0;
+				s_episodeNameOwners[w][i] = 0;
+			}
+}
+
 extern "C" int modg_world_episode_name(int area, int episode, char* out, int size)
 {
 	if (!out || size <= 0)
 		return 0;
 	out[0]          = 0;
+	const int slot  = episodeSlot(area, episode);
+	if (slot >= 0 && s_episodeNames[slot / 8][slot % 8][0])
+		return plainText(out, size, s_episodeNames[slot / 8][slot % 8]);
 	const int shine = modg_world_episode_shine(area, episode);
 	void* bmg       = JKRFileLoader::getGlbResource("/common/2d/scenarioname.bmg");
 	if (shine < 0 || shine >= (int)(sizeof scScenarioNameTable / sizeof scScenarioNameTable[0]) || !bmg)

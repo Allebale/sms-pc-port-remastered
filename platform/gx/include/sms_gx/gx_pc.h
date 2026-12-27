@@ -185,6 +185,8 @@ void GXPC_SetDefaultArrayBigEndian(int bigEndian);
  * into a registered range are then read big-endian automatically. */
 void GXPC_AddBigEndianRange(const void* ptr, uint32_t size);
 void GXPC_RemoveBigEndianRange(const void* ptr);
+/* 1 when data at ptr is in a registered big-endian range (read in its on-disc byte order). */
+int GXPC_IsBigEndianData(const void* ptr);
 
 /* The write-gather pipe (0xCC008000).  GXVert.h's inline writers and direct
  * `GXWGFifo.u8 = ...` stores must end up here on PC; see README.md. */
@@ -328,6 +330,7 @@ void GXPC_ModLayerCanvas(float* w, float* h);
 // 0 on failure. Uploaded on the GL thread when first drawn. Any thread.
 uint32_t GXPC_ModImageCreate(const uint8_t* rgba, int w, int h);
 uint32_t GXPC_ModImageLoad(const char* path, int* w, int* h);
+uint32_t GXPC_ModImageFromBTI(const uint8_t* bti, size_t size, int* w, int* h); /* a disc texture */
 void GXPC_ModImageFree(uint32_t image);
 // Keys for the native mods: the hook sees every key event the port's own
 // menus and keys leave, before the controls; returning non-zero keeps it from

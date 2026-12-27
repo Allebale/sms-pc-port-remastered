@@ -89,6 +89,9 @@ int modg_world_of(int area);
 int modg_world_episode_count(int area);
 int modg_world_episode_shine(int area, int episode);
 int modg_world_episode_name(int area, int episode, char* out, int size);
+// API 1.8 beta 4: an episode's name as a mod has it (`owner` the mod); NULL or "" clears the owner's
+int modg_world_set_episode_name(const void* owner, int area, int episode, const char* utf8);
+void modg_world_forget_episode_names(const void* owner); // the mod's names gone (it unloads)
 int modg_world_next_episode(int area);
 int modg_world_shine_episode(int shine, int* area);
 int modg_world_has_cutscene(const char* name);
@@ -98,6 +101,7 @@ void modg_play_system_sound(uint32_t id);
 // API 1.8: general tools (modapi_world.cpp)
 void modg_play_sound_at(uint32_t id, const SmsVec3* at);
 int modg_particle(uint32_t id, const SmsVec3* at);
+int modg_object_particle(SmsObject obj, uint32_t id, int joint);
 int modg_ray(const SmsVec3* a, const SmsVec3* b, SmsVec3* hit);
 int modg_splash(const SmsVec3* at, float size);
 int modg_clean_goop(const SmsVec3* at, float radius);
@@ -120,6 +124,25 @@ int modg_actor_push(SmsObject o, float dx, float dz);
 int modg_actor_send(SmsObject o, SmsObject sender, uint32_t message);
 int modg_actor_wall_defeat(SmsObject o);
 int modg_actor_set_model_scale(SmsObject o, float scale);
+// api->parts (Remastered): an actor's model by its parts
+int modg_parts_joint(SmsObject o, const char* name, float out[3][4]);
+int modg_parts_joint_count(SmsObject o);
+const char* modg_parts_joint_name(SmsObject o, int index);
+int modg_parts_tint(SmsObject o, const char* material, SmsColor color);
+int modg_parts_material_count(SmsObject o);
+const char* modg_parts_material_name(SmsObject o, int index);
+SmsObject modg_parts_player_part(int which);
+int modg_parts_yoshi_color(SmsColor color);
+int modg_parts_hide(SmsObject o, const char* material, int hidden);
+int modg_parts_vertex_count(SmsObject o);
+int modg_parts_vertex(SmsObject o, int index, float out[3]);
+int modg_parts_set_vertex(SmsObject o, int index, const float in[3]);
+int modg_parts_hide_joint(SmsObject o, const char* name, int hidden);
+const char* modg_parts_worn_name(SmsObject o, int index);
+int modg_parts_hide_worn(SmsObject o, int index, int hidden);
+int modg_parts_freeze_anim(SmsObject o, int frozen);
+int modg_parts_hud_picture(const char* pane, const uint8_t* rgba, int w, int h);
+void modg_parts_forget(void);
 void modg_actor_unscale_all(void);
 int modg_actor_kind(SmsObject o);
 SmsObject modg_actor_owner(SmsObject o);
@@ -135,6 +158,12 @@ int modg_models_draw_triangles(const SmsCorner* corners, int count);
 int modg_models_frame(int frame, int player, float out[3][4]);
 void modg_models_hide_fludd(int player, int frames);
 void modg_models_unload(SmsMod* mod);
+SmsBody modg_bodies_create(SmsMod* mod, const SmsVec3* corners, int triangles, uint32_t ground);
+int modg_bodies_place(SmsBody body, const float place[3][4]);
+int modg_bodies_hide(SmsBody body);
+int modg_bodies_destroy(SmsMod* mod, SmsBody body);
+int modg_bodies_standing(SmsBody body, int player);
+void modg_bodies_unload(SmsMod* mod);
 SmsTexture modg_models_texture_create(SmsMod* mod, const uint8_t* rgba, int w, int h);
 int modg_models_texture_update(SmsMod* mod, SmsTexture texture, const uint8_t* rgba);
 void modg_models_texture_destroy(SmsMod* mod, SmsTexture texture);
@@ -147,9 +176,13 @@ int modg_actor_effect(SmsObject o, int effect);
 int modg_out_of_walls(const SmsVec3* at, float radius, SmsVec3* out, SmsVec3* normal);
 int modg_player_burn(void);
 int modg_player_hurt(int points);
+int modg_player_set_ground_tilt(int on); // drawn laid along the ground (each player's)
+int modg_player_set_slide_velocity(const SmsVec3* vel); // the game's own slide motion (mSlideVel)
+int modg_fludd_says(const char* text, float seconds); // FLUDD's balloon on the HUD with a mod's text
 int modg_wall_at(const SmsVec3* at, float radius, SmsVec3* normal);
 int modg_set_view_distance(float scale);
 int modg_play_clip(const int16_t* pcm, int frames, int rate, float volume);
+int modg_play_music(const int16_t* lr, int frames, int rate, int loop_from, float volume);
 int modg_player_set_fall_start(float y);
 void modg_held_fludd_kick(float amount);
 int modg_held_fludd_aim(SmsVec3* eye, SmsVec3* forward);

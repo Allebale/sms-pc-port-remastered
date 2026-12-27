@@ -368,16 +368,11 @@ bool read_host(const std::string& path, std::vector<u8>& out)
 	return true;
 }
 
-// Replaces files in RARC archive `a` (big-endian, as on the disc): the new
-// data is appended and the file entries pointed at it. Only replaces; the
-// archive's folders and file list stay as they are.
-bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& files, const char* name)
+// Every file's path below a RARC archive's root folder, lower case ("/timg/x.bti") -> its entry.
+bool rarc_paths(const std::vector<u8>& a, std::map<std::string, u32>& paths)
 {
-	if (a.size() < 0x40 || memcmp(a.data(), "RARC", 4) || be32(&a[0x18]) != 0) {
-		port_log("[dvd] %s: not an archive this can change\n", name);
+	if (a.size() < 0x40 || memcmp(a.data(), "RARC", 4) || be32(&a[0x18]) != 0)
 		return false;
-	}
-	u32 dataStart = 0x20 + be32(&a[0x0C]);
 	u32 nodeCount = be32(&a[0x20]), nodes = 0x20 + be32(&a[0x24]);
 	u32 entryCount = be32(&a[0x28]), entries = 0x20 + be32(&a[0x2C]);
 	u32 strings = 0x20 + be32(&a[0x34]);
@@ -389,8 +384,6 @@ bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& 
 			n += (char)tolower(a[i]);
 		return n;
 	};
-	// every file's path below the root folder -> its entry
-	std::map<std::string, u32> paths;
 	std::vector<std::pair<u32, std::string>> todo = { { 0u, std::string() } };
 	while (!todo.empty()) {
 		auto [node, path] = todo.back();
@@ -410,6 +403,23 @@ bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& 
 				paths[path + "/" + n] = k;
 		}
 	}
+	return true;
+}
+
+// Replaces files in RARC archive `a` (big-endian, as on the disc): the new
+// data is appended and the file entries pointed at it. Only replaces; the
+// archive's folders and file list stay as they are.
+bool rarc_replace(std::vector<u8>& a, const std::map<std::string, std::string>& files, const char* name)
+{
+	if (a.size() < 0x40 || memcmp(a.data(), "RARC", 4) || be32(&a[0x18]) != 0) {
+		port_log("[dvd] %s: not an archive this can change\n", name);
+		return false;
+	}
+	u32 dataStart = 0x20 + be32(&a[0x0C]);
+	std::map<std::string, u32> paths;
+	if (!rarc_paths(a, paths))
+		return false;
+	u32 entries = 0x20 + be32(&a[0x2C]);
 	int done = 0;
 	for (const auto& f : files) {
 		auto it = paths.find(f.first);
@@ -816,6 +826,9 @@ static void apply_mods()
 	}
 	// Explicit mods may provide their own story movies or other assets.
 	apply_user_mods();
+	// room for files laid over the disc while the game runs (port_dvd_lay_file), so that
+	// adding one never moves the table under a read on another thread
+	g_fst.reserve(g_fst.size() + 256);
 	for (auto& p : g_patches) {
 		p.second.orig_mem = g_fst[p.first].mem;
 		p.second.orig_len = g_fst[p.first].length;
@@ -883,6 +896,41 @@ extern "C" void* port_dvd_read_file(const char* path, size_t* size)
 	return buf;
 }
 
+// port_dvd_read_file, or with `member` ("timg/x.bti") that file of the archive
+// at `path` (Yaz0 or not). malloc'd, NULL if there is none.
+extern "C" void* port_dvd_read_file_in(const char* path, const char* member, size_t* size)
+{
+	void* file = port_dvd_read_file(path, size);
+	if (!file || !member)
+		return file;
+	std::vector<u8> arc((u8*)file, (u8*)file + *size), raw;
+	free(file);
+	if (arc.size() >= 4 && !memcmp(arc.data(), "Yaz0", 4)) {
+		if (!yaz0_decode(arc, raw))
+			return NULL;
+		arc.swap(raw);
+	}
+	std::map<std::string, u32> paths;
+	if (!rarc_paths(arc, paths))
+		return NULL;
+	std::string want = "/";
+	for (const char* p = member + (*member == '/'); *p; p++)
+		want += (char)tolower((unsigned char)*p);
+	auto it = paths.find(want);
+	if (it == paths.end())
+		return NULL;
+	const u8* e = &arc[0x20 + be32(&arc[0x2C]) + it->second * 20];
+	const size_t off = 0x20 + (size_t)be32(&arc[0x0C]) + be32(e + 8), n = be32(e + 12);
+	if (off > arc.size() || n > arc.size() - off)
+		return NULL;
+	void* out = malloc(n ? n : 1);
+	if (!out)
+		return NULL;
+	memcpy(out, arc.data() + off, n);
+	*size = n;
+	return out;
+}
+
 // Serve `path` (an existing disc file) from memory instead of the disc.
 extern "C" int port_dvd_override(const char* path, const void* data, u32 size)
 {
@@ -892,6 +940,77 @@ extern "C" int port_dvd_override(const char* path, const void* data, u32 size)
 	g_fst[e].mem    = (const u8*)data;
 	g_fst[e].length = size;
 	return 1;
+}
+
+// Serve disc path `path` from the host file `host` from now on, as a mod's files/ folder would (a
+// file the disc has, or one it hasn't: added); `host` null or empty takes a file added this way
+// out again (it is then not found, or the disc's own). For files that change while the game
+// runs, between stages (ext/levels: a custom level's stages). Returns 0 if `host` isn't a file.
+extern "C" int port_dvd_lay_file(const char* path, const char* host)
+{
+	// a disc file's own entry as it was before the first file laid over it
+	struct Was {
+		std::string host;
+		u32 length;
+		bool from_host;
+	};
+	static std::unordered_map<u32, Was> s_was;
+	std::string abs = path && *path == '/' ? path + 1 : (path ? path : "");
+	if (abs.empty())
+		return 0;
+	struct stat st;
+	const bool give = host && *host;
+	if (give && (stat(host, &st) != 0 || S_ISDIR(st.st_mode)))
+		return 0;
+	std::string low = abs;
+	for (char& c : low)
+		c = (char)tolower((unsigned char)c);
+	s32 e = lookup_disc(("/" + abs).c_str());
+	if (e < 0) {
+		auto it = g_added.find(low);
+		e = it == g_added.end() ? -1 : (s32)it->second;
+	}
+	if (e >= 0 && g_fst[e].dir)
+		return 0;
+	if (e >= 0) {
+		Entry& d = g_fst[e];
+		const bool disc = lookup_disc(("/" + abs).c_str()) == e;
+		if (disc && !s_was.count((u32)e))
+			s_was[(u32)e] = Was{ d.host, d.length, d.from_host };
+		if (d.fd >= 0)
+			close(d.fd);
+		d.fd  = -1;
+		d.mem = NULL;
+		if (give) {
+			d.host      = host;
+			d.length    = (u32)st.st_size;
+			d.from_host = true;
+		} else if (disc) { // the disc's own (or its mod's) again
+			const Was& w = s_was[(u32)e];
+			d.host       = w.host;
+			d.length     = w.length;
+			d.from_host  = w.from_host;
+		} else { // one added: not found any more
+			d.host.clear();
+			d.length = 0;
+			g_added.erase(low);
+		}
+		return 1;
+	}
+	if (!give)
+		return 1;
+	if (g_fst.size() + 8 > g_fst.capacity())
+		return 0; // full: adding would move the table
+	add_entry(abs, false, host, (u32)st.st_size);
+	return 1;
+}
+
+// Whether `path` is a file the game can open (the disc's, a mod's), without the log line a miss
+// gives DVDConvertPathToEntrynum.
+extern "C" int port_dvd_exists(const char* path)
+{
+	s32 e = lookup(path);
+	return e >= 0 && !g_fst[e].dir;
 }
 
 extern "C" void DVDInit(void) {}

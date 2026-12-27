@@ -1,0 +1,17 @@
+Reason: player->set_ground_tilt for mods (port_ext_player_ground_tilt): an extension may have Mario drawn laid along the ground under him, as the game draws him in its own slides down a slope (UNK114_FLAG_UNK8: his model turned to the ground's slant and lifted onto it), whatever he is doing. A mod's own slide down a hill (on his belly, CATCH) is otherwise drawn level, half in the slope. Without such an extension, nothing changes.
+
+--- a/src/Player/MarioDraw.cpp
++++ b/src/Player/MarioDraw.cpp
+@@ -1731,7 +1731,11 @@
+ 		mFaceAngle.x = 0;
+ 	}
+ 
+-	if (checkUnk114(UNK114_FLAG_UNK8)) {
++	if (checkUnk114(UNK114_FLAG_UNK8)
++#ifdef TARGET_PC
++	    || port_ext_player_ground_tilt(this) // an extension lays him along the ground (port_ext.h)
++#endif
++	) {
+ 		// Sample ground heights at three points around mario to form a
+ 		// triangle, then build a rotation matrix oriented to its normal.
+ 		JGeometry::TVec3<f32> p1, p2, p3;

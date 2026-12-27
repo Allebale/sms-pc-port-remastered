@@ -7,6 +7,8 @@
 // (patch zzzz-tracker-01).
 
 class TMarioGamePad;
+class J2DPane;
+class J2DOrthoGraph;
 namespace JDrama {
 struct TRect;
 }
@@ -21,5 +23,14 @@ void PauseTrackerReset();
 void PauseTrackerMove(TMarioGamePad* pad);
 // With the menu, fading with it; viewport is the menu's 2D area.
 void PauseTrackerDraw(const JDrama::TRect& viewport, u8 alpha);
+
+// The HUD's row of special Shines (custom levels', ext/levels), under its counters for a while
+// after one is got: `row` the Shine counter's bar, icon, cross and three digits (6), as they were
+// just drawn, drawn again lower; the blue coin and coin rows' bars say how much (TGCConsole2::perform;
+// patch zzzzzzzzzzz-ext-26).
+// In a custom level, before the HUD is drawn: its Shine row made the special Shines' (their count, a
+// silver Shine drawn by HudSpecialShinesDraw after), put back there.
+void HudSpecialShinesBefore(J2DPane* const* row, int count);
+void HudSpecialShinesDraw(J2DOrthoGraph& graph, J2DPane* const* row, int count, const J2DPane* blueBar, const J2DPane* coinBar);
 
 #endif
