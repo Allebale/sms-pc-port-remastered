@@ -18,6 +18,7 @@
 #include <Enemy/Telesa.hpp>
 #include <Enemy/Conductor.hpp>
 #include <Enemy/EnemyManager.hpp>
+#include <JSystem/JKernel/JKRHeap.hpp>
 #include <MSound/MSound.hpp>
 #include <Map/Map.hpp>
 #include <Map/MapData.hpp>
@@ -1361,6 +1362,72 @@ extern "C" int modg_actor_set_model_turn(SmsObject o, float x, float y, float z)
 
 extern "C" void* port_spawn_copy(void* actor, float x, float y, float z, float yaw); // mp_spawn.cpp
 
+// An enemy manager moves and draws only its first mSLActiveEnemyNum (the rest wait, unseen, without
+// collision): `a` is put among them, the one it changes places with waiting as before.
+static void activeAmong(TLiveActor* a)
+{
+	TEnemyManager* em = a ? dynamic_cast<TEnemyManager*>(a->getManager()) : nullptr;
+	if (!em || !em->unk38)
+		return;
+	TObjManager* m   = em;
+	const int active = em->getActiveObjNum();
+	int at_          = -1;
+	for (int i = 0; i < m->mObjNum; i++)
+		if (m->unk18[i] == a)
+			at_ = i;
+	if (at_ < active || active >= 255)
+		return;
+	THitActor* other = m->unk18[active];
+	m->unk18[active] = a;
+	m->unk18[at_]    = other;
+	if (TLiveActor* o2 = dynamic_cast<TLiveActor*>(other))
+		o2->mInstanceIndex = at_;
+	a->mInstanceIndex = active;
+	em->unk38->mSLActiveEnemyNum.value = (u8)(active + 1);
+}
+
+static int s_appearMade; // new ones actor->appear made this stage
+
+// Another enemy of `o`'s kind brought out at `at` (actor->appear), as the game brings one out of goo: one of
+// its manager's waiting ones (dead), else a new one made as the stage start made them. Null when it cannot be.
+extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
+{
+	TLiveActor* a     = liveActor(o);
+	TEnemyManager* em = a ? dynamic_cast<TEnemyManager*>(a->getManager()) : nullptr;
+	if (!em || !at)
+		return 0;
+	TObjManager* m  = em;
+	TSpineEnemy* e  = nullptr;
+	for (int i = 0; i < m->mObjNum && !e; i++) {
+		TSpineEnemy* w = dynamic_cast<TSpineEnemy*>(m->unk18[i]);
+		if (w && w != a && w->checkLiveFlag(LIVE_FLAG_DEAD))
+			e = w;
+	}
+	if (!e) {
+		JKRHeap* heap = JKRHeap::getCurrentHeap();
+		if (s_appearMade >= 128 || (heap && (u32)heap->getTotalFreeSize() < (1u << 20)))
+			return 0;
+		if (m->mObjNum >= m->mCapacity) { // room for one more (the old array stays on the stage's heap)
+			const int more   = m->mCapacity + (m->mCapacity < 8 ? 8 : m->mCapacity / 2);
+			THitActor** list = new THitActor*[more];
+			memcpy(list, m->unk18, sizeof(THitActor*) * m->mObjNum);
+			m->unk18     = list;
+			m->mCapacity = more;
+		}
+		const int before = m->mObjNum;
+		if (!em->createEnemy() || m->mObjNum != before + 1)
+			return 0;
+		e = dynamic_cast<TSpineEnemy*>(m->unk18[before]);
+		if (!e)
+			return 0;
+		s_appearMade++;
+	}
+	activeAmong(e);
+	const JGeometry::TVec3<f32> p(at->x, at->y, at->z);
+	e->resetToPosition(p);
+	return obj(e);
+}
+
 // A copy of one of the stage's objects at a place (actor->copy): made as the stage's loader made it
 extern "C" SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw)
 {
@@ -1371,26 +1438,7 @@ extern "C" SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw)
 	if (!made)
 		return 0;
 	TLiveActor* copy = static_cast<TLiveActor*>(made);
-	// an enemy manager moves and draws only its first mSLActiveEnemyNum (the rest wait, unseen, without
-	// collision): the copy is put among them, the one it changes places with still waiting as before
-	TEnemyManager* em = dynamic_cast<TEnemyManager*>(copy->getManager());
-	if (em && em->unk38) {
-		TObjManager* m   = em;
-		const int active = em->getActiveObjNum();
-		int at_          = -1;
-		for (int i = 0; i < m->mObjNum; i++)
-			if (m->unk18[i] == copy)
-				at_ = i;
-		if (at_ >= active && active < 255) {
-			THitActor* other = m->unk18[active];
-			m->unk18[active] = copy;
-			m->unk18[at_]    = other;
-			if (TLiveActor* o2 = dynamic_cast<TLiveActor*>(other))
-				o2->mInstanceIndex = at_;
-			copy->mInstanceIndex = active;
-			em->unk38->mSLActiveEnemyNum.value = (u8)(active + 1);
-		}
-	}
+	activeAmong(copy);
 	return obj(copy);
 }
 
@@ -1528,6 +1576,7 @@ void PortWorldStageSetup()
 	memset(s_scaled, 0, sizeof s_scaled);
 	s_scaledCount = 0;
 	s_alertCount  = 0; // (the stage's parameters went with it)
+	s_appearMade  = 0;
 	PortWorldSparksReset();
 }
 
