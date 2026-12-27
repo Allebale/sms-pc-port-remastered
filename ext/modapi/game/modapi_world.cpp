@@ -1237,18 +1237,20 @@ extern "C" void modg_parts_forget(void)
 // ------------------------------------------------------------------ actors' models scaled (actor->set_model_scale)
 
 namespace {
-struct Scaled {
+struct Scaled { // a mod's size, turn or hold on an actor (set_model_scale, set_model_turn, set_still)
 	TLiveActor* actor;
 	f32 scale;
+	f32 tx, ty, tz; // degrees about the world's x, z, y
+	bool still;
 };
 const int kMostScaled = 128; // (16 was too few: a level with its elves, Santa and reindeer hidden had some shown again)
 Scaled s_scaled[kMostScaled];
 int s_scaledCount; // in use, the slots below it
 } // namespace
 
-// An actor's model scaled about its middle (its joints' middle), all of it alike, and its skin's
-// matrices made again: as it is posed this tick
-void PortActorModelScale(TLiveActor* a, f32 sc)
+// An actor's model scaled and turned about its middle (its joints' middle), all of it alike, and its
+// skin's matrices made again: as it is posed this tick
+void PortActorModelScale(TLiveActor* a, f32 sc, f32 tx = 0.0f, f32 ty = 0.0f, f32 tz = 0.0f)
 {
 	J3DModel* md = a && a->mMActor ? a->mMActor->getModel() : 0;
 	J3DModelData* data = md ? md->getModelData() : 0;
@@ -1264,6 +1266,15 @@ void PortActorModelScale(TLiveActor* a, f32 sc)
 	Mtx toOrigin, scale, back, about, tmp;
 	MTXTrans(toOrigin, -cx, -cy, -cz);
 	MTXScale(scale, sc, sc, sc);
+	if (tx != 0.0f || ty != 0.0f || tz != 0.0f) { // turned: x, then z, then y, after its size
+		Mtx rx, ry, rz, t1, t2;
+		MTXRotRad(rx, 'x', tx * 3.14159265f / 180.0f);
+		MTXRotRad(rz, 'z', tz * 3.14159265f / 180.0f);
+		MTXRotRad(ry, 'y', ty * 3.14159265f / 180.0f);
+		MTXConcat(rx, scale, t1);
+		MTXConcat(rz, t1, t2);
+		MTXConcat(ry, t2, scale);
+	}
 	MTXTrans(back, cx, cy, cz);
 	MTXConcat(scale, toOrigin, tmp);
 	MTXConcat(back, tmp, about);
@@ -1286,10 +1297,38 @@ extern "C" void port_live_actor_posed(TLiveActor* a)
 		if (s_scaled[i].actor == a) {
 			if (a->checkLiveFlag(LIVE_FLAG_DEAD) && !a->mMActor) // gone
 				s_scaled[i].actor = 0;
-			else
-				PortActorModelScale(a, s_scaled[i].scale);
+			else if (s_scaled[i].scale < 0.999f || s_scaled[i].scale > 1.001f || s_scaled[i].tx != 0.0f ||
+			         s_scaled[i].ty != 0.0f || s_scaled[i].tz != 0.0f)
+				PortActorModelScale(a, s_scaled[i].scale, s_scaled[i].tx, s_scaled[i].ty, s_scaled[i].tz);
 			return;
 		}
+}
+
+// the actor's slot (made when `make`), or null
+Scaled* scaledOf(TLiveActor* a, bool make)
+{
+	int freeSlot = -1;
+	for (int i = 0; i < kMostScaled; i++) {
+		if (s_scaled[i].actor == a)
+			return &s_scaled[i];
+		if (freeSlot < 0 && !s_scaled[i].actor)
+			freeSlot = i;
+	}
+	if (!make)
+		return 0;
+	if (freeSlot < 0)
+		freeSlot = 0; // (the oldest asked makes way)
+	Scaled& s = s_scaled[freeSlot];
+	s.actor = a, s.scale = 1.0f, s.tx = s.ty = s.tz = 0.0f, s.still = false;
+	if (freeSlot + 1 > s_scaledCount)
+		s_scaledCount = freeSlot + 1;
+	return &s;
+}
+// nothing asked of it any more: its slot free
+void scaledTidy(Scaled* s)
+{
+	if (s && s->scale > 0.999f && s->scale < 1.001f && s->tx == 0.0f && s->ty == 0.0f && s->tz == 0.0f && !s->still)
+		s->actor = 0;
 }
 
 extern "C" int modg_actor_set_model_scale(SmsObject o, float scale)
@@ -1298,27 +1337,51 @@ extern "C" int modg_actor_set_model_scale(SmsObject o, float scale)
 	if (!a)
 		return 0;
 	const bool none = scale > 0.999f && scale < 1.001f;
-	int freeSlot = -1;
-	for (int i = 0; i < kMostScaled; i++) {
-		if (s_scaled[i].actor == a) {
-			if (none)
-				s_scaled[i].actor = 0;
-			else
-				s_scaled[i].scale = scale;
-			return 1;
-		}
-		if (freeSlot < 0 && !s_scaled[i].actor)
-			freeSlot = i;
-	}
-	if (none)
+	Scaled* s = scaledOf(a, !none);
+	if (!s)
 		return 1;
-	if (freeSlot < 0)
-		freeSlot = 0; // (the oldest asked makes way)
-	s_scaled[freeSlot].actor = a;
-	s_scaled[freeSlot].scale = scale > 0.001f ? scale : 0.001f;
-	if (freeSlot + 1 > s_scaledCount)
-		s_scaledCount = freeSlot + 1;
+	s->scale = none ? 1.0f : scale > 0.001f ? scale : 0.001f;
+	scaledTidy(s);
 	return 1;
+}
+
+extern "C" int modg_actor_set_model_turn(SmsObject o, float x, float y, float z)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	const bool none = x == 0.0f && y == 0.0f && z == 0.0f;
+	Scaled* s = scaledOf(a, !none);
+	if (!s)
+		return 1;
+	s->tx = x, s->ty = y, s->tz = z;
+	scaledTidy(s);
+	return 1;
+}
+
+extern "C" int modg_actor_set_still(SmsObject o, int still)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	Scaled* s = scaledOf(a, still != 0);
+	if (!s)
+		return 1;
+	s->still = still != 0;
+	scaledTidy(s);
+	return 1;
+}
+
+// Every live actor about to move (TLiveActor::perform, patch zzzzzzzzzzz-live-actor-still): 1 when a mod
+// holds it still (api->actor->set_still), so the game neither moves it nor runs its behaviour
+extern "C" int port_live_actor_still(TLiveActor* a)
+{
+	if (s_scaledCount <= 0 || !a)
+		return 0;
+	for (int i = 0; i < s_scaledCount; i++)
+		if (s_scaled[i].actor == a)
+			return s_scaled[i].still ? 1 : 0;
+	return 0;
 }
 
 // a mod unloading: every model its own size again (mod_runtime.cpp)
