@@ -1090,6 +1090,18 @@ int apiSetModelScale(SmsObject actor, float scale)
 		m->changesWorld = true;
 	return modg_actor_set_model_scale(actor, scale);
 }
+int apiSetStill(SmsObject actor, int still)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_still(actor, still);
+}
+int apiSetModelTurn(SmsObject actor, float x, float y, float z)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_model_turn(actor, x, y, z);
+}
 
 extern "C" const char* port_language_code(void);
 // game->language: the language the game's text is in (settings.txt's `language`), lower case
@@ -1356,7 +1368,8 @@ const SmsActorApi s_actor = {sizeof(SmsActorApi), modg_actor_velocity, modg_acto
                              modg_actor_push, modg_actor_send, modg_actor_wall_defeat, apiSetModelScale,
                              modg_actor_kind, modg_actor_owner, modg_actor_parts, modg_actor_water_meter,
                              modg_actor_set_water_meter, modg_actor_set_water_wait, modg_actor_knock,
-                             modg_actor_set_position, modg_actor_set_yaw, modg_actor_gravity, modg_actor_effect};
+                             modg_actor_set_position, modg_actor_set_yaw, modg_actor_gravity, modg_actor_effect,
+                             apiSetStill, apiSetModelTurn};
 
 const SmsModelApi s_models = {sizeof(SmsModelApi), modg_models_create, modg_models_destroy, modg_models_draw,
                               modg_models_draw_triangles, modg_models_frame, modg_models_hide_fludd,

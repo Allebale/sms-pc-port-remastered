@@ -1,0 +1,24 @@
+Reason: a mod holding an actor still (api->actor->set_still, ext/modapi/game/modapi_world.cpp): the game neither moves it nor runs its behaviour while a mod moves it itself (Brutal Mario's corpses rolling). port_live_actor_still is 0 for every actor no mod holds, so nothing else changes.
+
+
+--- a/src/Strategic/liveactor.cpp
++++ b/src/Strategic/liveactor.cpp
+@@ -388,6 +388,8 @@
+ // port: a live actor's model posed for this frame, a mod's size for it (api->actor->set_model_scale,
+ // ext/modapi/game/modapi_world.cpp)
+ extern "C" void port_live_actor_posed(TLiveActor* actor);
++// port: a live actor a mod holds still (api->actor->set_still): not moved, its behaviour not run
++extern "C" int port_live_actor_still(TLiveActor* actor);
+ #endif
+ 
+ void TLiveActor::perform(u32 cue, JDrama::TGraphics* graphics)
+@@ -404,6 +406,9 @@
+ 	if (mLiveFlag & (LIVE_FLAG_UNK200 | LIVE_FLAG_DEAD))
+ 		return;
+ 
++#ifdef TARGET_PC
++	if (!port_live_actor_still(this))
++#endif
+ 	if (cue & CUE_MOVE)
+ 		moveObject();
+ 
