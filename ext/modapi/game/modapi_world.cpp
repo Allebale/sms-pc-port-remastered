@@ -18,6 +18,14 @@
 #include <Enemy/Telesa.hpp>
 #include <Enemy/Conductor.hpp>
 #include <Enemy/EnemyManager.hpp>
+#include <Enemy/Gesso.hpp>
+#include <Enemy/Igaiga.hpp>
+#include <Enemy/HauntLeg.hpp>
+#include <Enemy/Rocket.hpp>
+#include <Enemy/ChuuHana.hpp>
+#include <Enemy/PoiHana.hpp>
+#include <Enemy/TamaNoko.hpp>
+#include <Enemy/NameKuri.hpp>
 #include <Enemy/Emario.hpp>
 #include <Enemy/HanaSamboObj.hpp>
 #include <JSystem/JKernel/JKRHeap.hpp>
@@ -1433,6 +1441,36 @@ static bool copyable(TLiveActor* a)
 	return a && !dynamic_cast<TEMario*>(a) && !dynamic_cast<TSamboFlower*>(a);
 }
 
+// Some managers set up each of their enemies once the stage's are made (initSetEnemies: a Swoopin' Stu's
+// pollution brain, colours, a flower...): an enemy made later (a copy, a new one) gets the same, the
+// manager run over it alone. Those whose set-up is the whole manager's (the goop models of Igaiga,
+// Gesso, Gorogoro) get no new ones.
+static bool newOnesWork(TLiveActor* a)
+{
+	TLiveManager* m = a ? a->getManager() : nullptr;
+	return m && !dynamic_cast<TIgaigaManager*>(m) && !dynamic_cast<TGessoManager*>(m) &&
+	       !dynamic_cast<TGorogoroManager*>(m);
+}
+static void setUpNew(TLiveActor* a)
+{
+	TLiveManager* lm = a ? a->getManager() : nullptr;
+	if (!dynamic_cast<TNameKuriManager*>(lm) && !dynamic_cast<TFireHamuKuriManager*>(lm) &&
+	    !dynamic_cast<TTamaNokoManager*>(lm) && !dynamic_cast<TPoiHanaManager*>(lm) &&
+	    !dynamic_cast<TChuuHanaManager*>(lm) && !dynamic_cast<TRocketManager*>(lm) &&
+	    !dynamic_cast<THauntLegManager*>(lm))
+		return;
+	TSmallEnemyManager* sm = static_cast<TSmallEnemyManager*>(lm);
+	TObjManager* m         = sm;
+	THitActor* one[1]      = {a};
+	THitActor** list       = m->unk18;
+	const s32 num = m->mObjNum, cap = m->mCapacity;
+	const JGeometry::TVec3<f32> at = a->mPosition;
+	m->unk18 = one, m->mObjNum = 1, m->mCapacity = 1;
+	sm->initSetEnemies();
+	m->unk18 = list, m->mObjNum = num, m->mCapacity = cap;
+	a->mPosition = at; // (some put theirs on a path)
+}
+
 // Another enemy of `o`'s kind brought out at `at` (actor->appear), as the game brings one out of goo: one of
 // its manager's waiting ones (dead), else a new one made as the stage start made them. Null when it cannot be.
 extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
@@ -1449,6 +1487,8 @@ extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
 			e = w;
 	}
 	if (!e) {
+		if (!newOnesWork(a))
+			return 0;
 		JKRHeap* heap = JKRHeap::getCurrentHeap();
 		if (s_appearMade >= 128 || (heap && (u32)heap->getTotalFreeSize() < (1u << 20)))
 			return 0;
@@ -1465,6 +1505,7 @@ extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
 		e = dynamic_cast<TSpineEnemy*>(m->unk18[before]);
 		if (!e)
 			return 0;
+		setUpNew(e);
 		s_appearMade++;
 	}
 	activeAmong(e);
@@ -1478,13 +1519,14 @@ extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
 extern "C" SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw)
 {
 	TLiveActor* a = liveActor(o);
-	if (!copyable(a) || !at)
+	if (!copyable(a) || !newOnesWork(a) || !at)
 		return 0;
 	void* made = port_spawn_copy(a, at->x, at->y, at->z, yaw);
 	if (!made)
 		return 0;
 	TLiveActor* copy = static_cast<TLiveActor*>(made);
 	activeAmong(copy);
+	setUpNew(copy);
 	giveFlower(copy);
 	return obj(copy);
 }
