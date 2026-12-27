@@ -1548,10 +1548,12 @@ int s_alertCount;
 const char* const kAlertFar[] = {"mSLSearchLength", "mSLSearchHeight", "mSLSearchAware", "mSLGiveUpLength",
                                  "mSLGiveUpHeight", "mSearchRange", "mSearchHeight", "mSearchDist",
                                  "mSLCanSearchDist", "mSLSearchLengthOnObj", "mSLSearchAwareOnObj",
-                                 "mSLRecoverSearchDist", nullptr};
+                                 "mSLRecoverSearchDist", "mSLAppearDist", "mSLHideDist", "mSLAttackDist",
+                                 "mSLSeedShootRange", nullptr};
 const char* const kAlertAngle[] = {"mSLSearchAngle", "mSLSearchAngleOnObj", "mSLSightAngle", nullptr};
 const char* const kAlertWait[]  = {"mSLAttackWait", "mIsNotSearchTimerMax", "mStopSearchTimerMax",
-                                   "mSLSearchActorTimer", nullptr};
+                                   "mSLSearchActorTimer", "mSLJumpPrepareTime", "mSLAttackInterval",
+                                   "mSLSeedShootInterval", nullptr};
 int alertKind(const char* name)
 {
 	if (!name)
