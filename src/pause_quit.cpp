@@ -533,6 +533,12 @@ const ResTIMG* make(bool pack, int* layoutW)
 		decodeIA4(tx3, in.tx3); // only for its outline
 	}
 
+	// Super Mario Eclipse's menu has no EXIT AREA picture: in another language (the file select's
+	// QUIT not the US one) the item is still that QUIT, in CONTINUE's picture's settings; in English
+	// it stays the QUIT GAME kept here (below)
+	if (ok && !like && !us && !isUS(quit, 68, 0x932BE423u))
+		gamePicture("pause_tx_1", &like);
+
 	const ResTIMG* art = nullptr;
 	Ink word;
 	int w         = 0;
