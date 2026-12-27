@@ -18,6 +18,8 @@
 #include <Enemy/Telesa.hpp>
 #include <Enemy/Conductor.hpp>
 #include <Enemy/EnemyManager.hpp>
+#include <Enemy/Emario.hpp>
+#include <Enemy/HanaSamboObj.hpp>
 #include <JSystem/JKernel/JKRHeap.hpp>
 #include <MSound/MSound.hpp>
 #include <Map/Map.hpp>
@@ -1388,12 +1390,55 @@ static void activeAmong(TLiveActor* a)
 
 static int s_appearMade; // new ones actor->appear made this stage
 
+// A Pokey's head (and a Pokey) takes a flower from the flower manager when it first hides
+// (initFlower), and the game has made only as many as the stage's own need: a copy or a new one is
+// given one of its own, made now.
+static void giveFlower(TLiveActor* a)
+{
+	TSamboHead* head = dynamic_cast<TSamboHead*>(a);
+	THanaSambo* hana = dynamic_cast<THanaSambo*>(a);
+	if ((!head || head->mFlower) && (!hana || hana->mFlower))
+		return;
+	TEnemyManager* fm = gpConductor ? dynamic_cast<TEnemyManager*>(gpConductor->getManagerByName("サンボフラワーマネージャー")) : nullptr;
+	if (!fm)
+		return;
+	TObjManager* m = fm;
+	if (m->mObjNum >= m->mCapacity) {
+		const int more   = m->mCapacity + (m->mCapacity < 8 ? 8 : m->mCapacity / 2);
+		THitActor** list = new THitActor*[more];
+		memcpy(list, m->unk18, sizeof(THitActor*) * m->mObjNum);
+		m->unk18     = list;
+		m->mCapacity = more;
+	}
+	const int before = m->mObjNum;
+	if (!fm->createEnemy() || m->mObjNum != before + 1)
+		return;
+	TSamboFlower* flower = dynamic_cast<TSamboFlower*>(m->unk18[before]);
+	if (!flower)
+		return;
+	activeAmong(flower);
+	flower->reset();
+	flower->onLiveFlag(LIVE_FLAG_DEAD); // (as the waiting ones: brought out by its Pokey)
+	flower->onHitFlag(HIT_FLAG_NO_COLLISION);
+	if (head)
+		head->mFlower = flower;
+	else
+		hana->mFlower = flower;
+}
+
+// Not Shadow Mario (one of him at a time: the stage's events follow him), nor a Pokey's flower (its
+// head brings it out)
+static bool copyable(TLiveActor* a)
+{
+	return a && !dynamic_cast<TEMario*>(a) && !dynamic_cast<TSamboFlower*>(a);
+}
+
 // Another enemy of `o`'s kind brought out at `at` (actor->appear), as the game brings one out of goo: one of
 // its manager's waiting ones (dead), else a new one made as the stage start made them. Null when it cannot be.
 extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
 {
 	TLiveActor* a     = liveActor(o);
-	TEnemyManager* em = a ? dynamic_cast<TEnemyManager*>(a->getManager()) : nullptr;
+	TEnemyManager* em = copyable(a) ? dynamic_cast<TEnemyManager*>(a->getManager()) : nullptr;
 	if (!em || !at)
 		return 0;
 	TObjManager* m  = em;
@@ -1423,6 +1468,7 @@ extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
 		s_appearMade++;
 	}
 	activeAmong(e);
+	giveFlower(e);
 	const JGeometry::TVec3<f32> p(at->x, at->y, at->z);
 	e->resetToPosition(p);
 	return obj(e);
@@ -1432,13 +1478,14 @@ extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
 extern "C" SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw)
 {
 	TLiveActor* a = liveActor(o);
-	if (!a || !at)
+	if (!copyable(a) || !at)
 		return 0;
 	void* made = port_spawn_copy(a, at->x, at->y, at->z, yaw);
 	if (!made)
 		return 0;
 	TLiveActor* copy = static_cast<TLiveActor*>(made);
 	activeAmong(copy);
+	giveFlower(copy);
 	return obj(copy);
 }
 
