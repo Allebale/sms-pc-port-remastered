@@ -173,6 +173,7 @@ float modg_actor_gravity(SmsObject o);
 int modg_actor_effect(SmsObject o, int effect);
 int modg_actor_set_still(SmsObject o, int still);
 int modg_actor_set_model_turn(SmsObject o, float x, float y, float z);
+int modg_actor_set_model_alpha(SmsObject o, float alpha);
 int modg_out_of_walls(const SmsVec3* at, float radius, SmsVec3* out, SmsVec3* normal);
 int modg_player_burn(void);
 int modg_player_hurt(int points);

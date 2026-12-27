@@ -610,6 +610,7 @@ extern "C" int port_ext_draw_stage(void* director, void* graphics)
 // ------------------------------------------------------------------ one model's tint
 
 extern "C" void GXPC_SetObjectTint(uint32_t rgba) __attribute__((weak));
+extern "C" void GXPC_SetObjectAlpha(float alpha) __attribute__((weak));
 
 namespace {
 // a fixed table (no allocation here): more tinted models than this are left untinted
@@ -618,29 +619,52 @@ struct ModelTint {
 	const void* model;
 	const char *begin, *end; // its shape packets
 	unsigned rgba;
+	float alpha; // drawn see-through (1 not)
 };
 ModelTint s_tints[kMaxTints];
 int s_tintCount;
 } // namespace
 
-extern "C" void port_ext_set_model_tint(const void* model, const void* packets, unsigned bytes, unsigned rgba)
+// one model's entry (made when asked to), or null
+static ModelTint* tintOf(const void* model, const void* packets, unsigned bytes, bool make)
 {
-	for (int i = 0; i < s_tintCount; i++) {
-		if (s_tints[i].model != model)
-			continue;
-		if (rgba & 0xFF)
-			s_tints[i].rgba = rgba;
-		else
-			s_tints[i] = s_tints[--s_tintCount];
-		return;
-	}
-	if (!model || !packets || !bytes || !(rgba & 0xFF) || s_tintCount >= kMaxTints)
-		return;
+	for (int i = 0; i < s_tintCount; i++)
+		if (s_tints[i].model == model)
+			return &s_tints[i];
+	if (!make || !model || !packets || !bytes || s_tintCount >= kMaxTints)
+		return 0;
 	ModelTint& t = s_tints[s_tintCount++];
 	t.model      = model;
 	t.begin      = (const char*)packets;
 	t.end        = t.begin + bytes;
-	t.rgba       = rgba;
+	t.rgba       = 0;
+	t.alpha      = 1.0f;
+	return &t;
+}
+// nothing asked of it any more: gone from the table
+static void tintTidy(ModelTint* t)
+{
+	if (t && !(t->rgba & 0xFF) && t->alpha >= 1.0f)
+		*t = s_tints[--s_tintCount];
+}
+
+extern "C" void port_ext_set_model_tint(const void* model, const void* packets, unsigned bytes, unsigned rgba)
+{
+	ModelTint* t = tintOf(model, packets, bytes, (rgba & 0xFF) != 0);
+	if (!t)
+		return;
+	t->rgba = (rgba & 0xFF) ? rgba : 0;
+	tintTidy(t);
+}
+
+// one model drawn see-through (alpha 1 as it was), with its tint if it has one
+extern "C" void port_ext_set_model_alpha(const void* model, const void* packets, unsigned bytes, float alpha)
+{
+	ModelTint* t = tintOf(model, packets, bytes, alpha < 1.0f);
+	if (!t)
+		return;
+	t->alpha = alpha < 0.0f ? 0.0f : alpha > 1.0f ? 1.0f : alpha;
+	tintTidy(t);
 }
 
 extern "C" void port_ext_clear_model_tints(void) { s_tintCount = 0; }
@@ -653,6 +677,8 @@ extern "C" int port_ext_shape_tint_begin(const void* packet)
 	for (int i = 0; i < s_tintCount; i++) {
 		if (p >= s_tints[i].begin && p < s_tints[i].end) {
 			GXPC_SetObjectTint(s_tints[i].rgba);
+			if (GXPC_SetObjectAlpha)
+				GXPC_SetObjectAlpha(s_tints[i].alpha);
 			return 1;
 		}
 	}
@@ -663,6 +689,8 @@ extern "C" void port_ext_shape_tint_end(void)
 {
 	if (GXPC_SetObjectTint)
 		GXPC_SetObjectTint(0);
+	if (GXPC_SetObjectAlpha)
+		GXPC_SetObjectAlpha(1.0f);
 }
 
 void* port_ext_damage_source; // C linkage: declared so in port_ext.h

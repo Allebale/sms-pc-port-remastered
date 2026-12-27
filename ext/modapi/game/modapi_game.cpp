@@ -1661,6 +1661,20 @@ extern "C" int modg_object_set_tint(SmsObject o, SmsColor c)
 	return 1;
 }
 
+// One actor's model drawn see-through (actor->set_model_alpha), with its tint if it has one: like the tint,
+// on its J3DModel's shape packets, kept till set back to 1 or the stage changes
+extern "C" int modg_actor_set_model_alpha(SmsObject o, float alpha)
+{
+	JDrama::TNameRef* r = o ? ref(o) : 0;
+	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
+	J3DModel* model     = a && a->getMActor() ? a->getMActor()->getModel() : 0;
+	if (!model || !model->getModelData() || !model->getShapePacketArray())
+		return 0;
+	port_ext_set_model_alpha(model, model->getShapePacketArray(),
+	                         (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket)), alpha);
+	return 1;
+}
+
 extern "C" void modg_game_code(char* out)
 {
 	const DVDDiskID* id = DVDGetCurrentDiskID();

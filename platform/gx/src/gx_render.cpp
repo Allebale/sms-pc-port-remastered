@@ -1637,6 +1637,9 @@ void glcForgetTexture(GLuint tex) {
         if (g_glc.tex[u] == tex) g_glc.tex[u] = ~0u;
 }
 
+// GXPC_SetObjectAlpha: the draws now see-through, 1 not
+static float s_objectAlpha = 1.0f;
+
 static void applyGlState() {
     GlCache& c = g_glc;
     int W = scaled(s_efbW), H = scaled(EFB_H);
@@ -1784,6 +1787,23 @@ static void applyGlState() {
     } else {
         glcCap(GL_COLOR_LOGIC_OP, c.logic, false);
         glcCap(GL_BLEND, c.blend, false);
+    }
+    // one object see-through (GXPC_SetObjectAlpha): its colour mixed over what is behind it by that much,
+    // writing no depth, whatever its own material asks
+    if (s_objectAlpha < 1.0f && !((cm >> 1) & 1 && !(cm & 1))) {
+        glcCap(GL_COLOR_LOGIC_OP, c.logic, false);
+        glcCap(GL_BLEND, c.blend, true);
+        blendEq(GL_FUNC_ADD, GL_FUNC_ADD);
+        if (!(c.blendColor[3] == s_objectAlpha) || !(c.blendColor[0] == 0.0f)) {
+            c.blendColor[0] = c.blendColor[1] = c.blendColor[2] = 0.0f;
+            c.blendColor[3] = s_objectAlpha;
+            glBlendColor(0, 0, 0, s_objectAlpha);
+        }
+        blendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA, GL_ZERO, GL_ONE);
+        if (c.depthMask != GL_FALSE) {
+            c.depthMask = GL_FALSE;
+            glDepthMask(GL_FALSE);
+        }
     }
 
     // GX's near and far clipping is the two clip distances. GL's own depth
@@ -3557,6 +3577,14 @@ static void hudReanchor() {
     if (now == s_hudAnchor) return;
     if (now < 0.0f || s_hudAnchor < 0.0f || hudOffset(now) != hudOffset(s_hudAnchor)) flushBatch();
     s_hudAnchor = now;
+}
+
+void GXPC_SetObjectAlpha(float alpha) {
+    if (alpha > 1.0f) alpha = 1.0f;
+    if (alpha < 0.0f) alpha = 0.0f;
+    if (alpha == s_objectAlpha) return;
+    flushBatch();
+    s_objectAlpha = alpha;
 }
 
 void GXPC_SetObjectTint(uint32_t rgba) {
