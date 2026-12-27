@@ -169,6 +169,21 @@ bool isUS(const Source& s, int w, u32 hash)
 	return s.img && s.w == w && s.h == kH && fnv1a(s.img, ia4Bytes(s.w, s.h)) == hash;
 }
 
+// The file select's QUIT (option.szs), read once and kept.
+Source quitPicture()
+{
+	static u8* file;
+	static unsigned size;
+	static bool read;
+	if (!read) {
+		read = true;
+		file = (u8*)port_disc_archive_file("/data/option.szs", "select_quit.bti", &size);
+	}
+	return discPicture(file, size);
+}
+
+bool quitIsUS(const Source& quit) { return isUS(quit, 68, 0x932BE423u); }
+
 // Columns x0 to x1 - 1 of a picture's letters put in the word at x (kept
 // whiter where two overlap); narrowed ones (`narrow` across, 0 for none) are
 // scaled to the menu's letters and centred on its middle row. Their width.
@@ -378,6 +393,18 @@ float outlineWidth(const Ink& ink, int scale)
 	return best;
 }
 
+// The menu's own outline, measured on CONTINUE (pause_tx_1) at the disc's size: for Super Mario
+// Eclipse, whose menu has no EXIT AREA and whose words have a thinner outline than Sunshine's.
+float menuOutline()
+{
+	const Source tx1 = gamePicture("pause_tx_1", nullptr);
+	Ink ink;
+	memset(&ink, 0, sizeof ink);
+	const float r = decodeIA4(tx1, ink) ? outlineWidth(ink, 1) : kOutline;
+	inkFree(ink);
+	return r;
+}
+
 // The word's letters white in a black outline (anti-aliased), as a picture
 // with a native ResTIMG header like the menu's own: IA4 at the disc's size,
 // or IA8 with mipmaps down to the disc's size at a pack's.
@@ -475,7 +502,7 @@ const ResTIMG* render(const Ink& word, int scale, float outline, const ResTIMG& 
 // Mario 256 font, in the same style (white, in the menu's outline), at 4 times the size (sharp).
 #include "pause_quit_fallback.inc"
 
-const ResTIMG* renderFallback(int* layoutW, const ResTIMG* like)
+const ResTIMG* renderFallback(int* layoutW, const ResTIMG* like, float outline)
 {
 	ResTIMG plain;
 	memset(&plain, 0, sizeof plain);
@@ -488,7 +515,7 @@ const ResTIMG* renderFallback(int* layoutW, const ResTIMG* like)
 		return nullptr;
 	for (int i = 0; i < kFallbackPixW * kFallbackPixH; i++)
 		word.v[i] = ((kFallback[i / 2] >> (i & 1 ? 0 : 4)) & 15) / 15.0f;
-	const ResTIMG* art = render(word, kFallbackScale, kOutline * kFallbackScale, like ? *like : plain);
+	const ResTIMG* art = render(word, kFallbackScale, outline * kFallbackScale, like ? *like : plain);
 	inkFree(word);
 	*layoutW = art ? kFallbackW : 0;
 	return art;
@@ -505,11 +532,10 @@ const ResTIMG* make(bool pack, int* layoutW)
 {
 	const ResTIMG* like = nullptr;
 	const Source tx1 = gamePicture("pause_tx_1", nullptr), tx3 = gamePicture("pause_tx_3", &like);
-	unsigned quitSize = 0, monoSize = 0;
-	u8* quitFile = (u8*)port_disc_archive_file("/data/option.szs", "select_quit.bti", &quitSize);
+	unsigned monoSize = 0;
 	u8* monoFile = (u8*)port_disc_archive_file("/data/option.szs", "select_mono.bti", &monoSize);
-	const Source quit = discPicture(quitFile, quitSize), mono = discPicture(monoFile, monoSize);
-	const bool us = isUS(tx1, 96, 0x64F46869u) && isUS(tx3, 100, 0x7BAC9E8Bu) && isUS(quit, 68, 0x932BE423u)
+	const Source quit = quitPicture(), mono = discPicture(monoFile, monoSize);
+	const bool us = isUS(tx1, 96, 0x64F46869u) && isUS(tx3, 100, 0x7BAC9E8Bu) && quitIsUS(quit)
 	                && isUS(mono, 72, 0xC51053BEu);
 
 	Letters in;
@@ -518,12 +544,15 @@ const ResTIMG* make(bool pack, int* layoutW)
 	bool ok  = false;
 	if (pack) {
 		// the pack's pictures, all at the same scale as its EXIT AREA's (in
-		// another language, only its QUIT, and EXIT AREA for the outline)
+		// another language, only its QUIT, and EXIT AREA for the outline;
+		// Super Mario Eclipse has no EXIT AREA: its QUIT's scale)
+		const Source& base = tx3.img ? tx3 : quit;
 		int w = 0, h = 0;
-		u8* probe = GXPC_TexturePackImage ? GXPC_TexturePackImage(tx3.img, GX_TF_IA4, tx3.w, tx3.h, &w, &h) : nullptr;
+		u8* probe = GXPC_TexturePackImage && base.img ? GXPC_TexturePackImage(base.img, GX_TF_IA4, base.w, base.h, &w, &h)
+		                                              : nullptr;
 		free(probe);
-		in.scale = w % tx3.w == 0 && h == tx3.h * (w / tx3.w) ? w / tx3.w : 0;
-		ok = in.scale >= 2 && in.scale <= kMaxScale && decodePack(tx3, in.scale, in.tx3)
+		in.scale = base.w && w % base.w == 0 && h == base.h * (w / base.w) ? w / base.w : 0;
+		ok = in.scale >= 2 && in.scale <= kMaxScale && (!tx3.img || decodePack(tx3, in.scale, in.tx3))
 		     && decodePack(quit, in.scale, in.quit)
 		     && (!us || (decodePack(tx1, in.scale, in.tx1) && decodePack(mono, in.scale, in.mono)));
 	} else if (us) {
@@ -532,6 +561,12 @@ const ResTIMG* make(bool pack, int* layoutW)
 		ok = decodeIA4(quit, in.quit);
 		decodeIA4(tx3, in.tx3); // only for its outline
 	}
+
+	// Super Mario Eclipse's menu has no EXIT AREA picture: in another language (the file select's
+	// QUIT not the US one) the item is still that QUIT, in CONTINUE's picture's settings; in English
+	// it stays the QUIT GAME kept here (below)
+	if (ok && !like && !us && !quitIsUS(quit))
+		gamePicture("pause_tx_1", &like);
 
 	const ResTIMG* art = nullptr;
 	Ink word;
@@ -545,7 +580,7 @@ const ResTIMG* make(bool pack, int* layoutW)
 			if (inkNew(tight, w, word.h)) {
 				for (int y = 0; y < word.h; y++)
 					memcpy(tight.v + y * w, word.v + y * word.w, sizeof(float) * w);
-				outline = outlineWidth(in.tx3, in.scale);
+				outline = tx3.img ? outlineWidth(in.tx3, in.scale) : menuOutline() * in.scale;
 				art     = render(tight, in.scale, outline, *like);
 				inkFree(tight);
 			}
@@ -556,7 +591,6 @@ const ResTIMG* make(bool pack, int* layoutW)
 	inkFree(in.tx3);
 	inkFree(in.quit);
 	inkFree(in.mono);
-	free(quitFile);
 	free(monoFile);
 	*layoutW = art ? w / in.scale : 0;
 	if (!art) {
@@ -567,10 +601,11 @@ const ResTIMG* make(bool pack, int* layoutW)
 		         like ? "found" : "missing");
 		if (!like)
 			gamePicture("pause_tx_1", &like); // CONTINUE's picture's settings, as the menu's words have
-		art = renderFallback(layoutW, like);
+		const float r = tx3.img ? kOutline : menuOutline();
+		art = renderFallback(layoutW, like, r);
 		w   = *layoutW * kFallbackScale;
 		in.scale = kFallbackScale;
-		outline  = kOutline * kFallbackScale;
+		outline  = r * kFallbackScale;
 	}
 	const bool font = art && !us && w == kFallbackW * kFallbackScale;
 	OSReport("[pause] QUIT GAME item: %s, %d x %d, outline %.2f%s\n",
@@ -582,11 +617,17 @@ const ResTIMG* make(bool pack, int* layoutW)
 	return art;
 }
 
-// The texture packs (when on) have high-resolution pictures of EXIT AREA.
+// The texture packs (when on) have high-resolution pictures of EXIT AREA (or, in Eclipse, of QUIT).
 bool packHasLetters()
 {
 	const Source tx3 = gamePicture("pause_tx_3", nullptr);
-	return tx3.img && GXPC_TexturePackHas && GXPC_TexturePackHas(tx3.img, GX_TF_IA4, tx3.w, tx3.h);
+	if (!GXPC_TexturePackHas)
+		return false;
+	if (tx3.img)
+		return GXPC_TexturePackHas(tx3.img, GX_TF_IA4, tx3.w, tx3.h);
+	// Super Mario Eclipse (no EXIT AREA) in another language: the pack's picture of its QUIT
+	const Source quit = quitPicture();
+	return quit.img && !quitIsUS(quit) && GXPC_TexturePackHas(quit.img, GX_TF_IA4, quit.w, quit.h);
 }
 
 } // namespace
