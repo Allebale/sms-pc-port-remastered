@@ -175,6 +175,7 @@ int modg_actor_set_still(SmsObject o, int still);
 int modg_actor_set_model_turn(SmsObject o, float x, float y, float z);
 int modg_actor_set_model_alpha(SmsObject o, float alpha);
 SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw);
+int modg_actor_set_alertness(SmsObject o, float scale);
 int modg_out_of_walls(const SmsVec3* at, float radius, SmsVec3* out, SmsVec3* normal);
 int modg_player_burn(void);
 int modg_player_hurt(int points);

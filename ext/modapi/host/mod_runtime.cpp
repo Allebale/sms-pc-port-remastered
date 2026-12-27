@@ -1108,6 +1108,12 @@ SmsObject apiActorCopy(SmsObject actor, const SmsVec3* at, float yaw)
 		m->changesWorld = true;
 	return modg_actor_copy(actor, at, yaw);
 }
+int apiSetAlertness(SmsObject actor, float scale)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_alertness(actor, scale);
+}
 int apiSetModelAlpha(SmsObject actor, float alpha)
 {
 	if (SmsMod* m = current())
@@ -1381,7 +1387,7 @@ const SmsActorApi s_actor = {sizeof(SmsActorApi), modg_actor_velocity, modg_acto
                              modg_actor_kind, modg_actor_owner, modg_actor_parts, modg_actor_water_meter,
                              modg_actor_set_water_meter, modg_actor_set_water_wait, modg_actor_knock,
                              modg_actor_set_position, modg_actor_set_yaw, modg_actor_gravity, modg_actor_effect,
-                             apiSetStill, apiSetModelTurn, apiSetModelAlpha, apiActorCopy};
+                             apiSetStill, apiSetModelTurn, apiSetModelAlpha, apiActorCopy, apiSetAlertness};
 
 const SmsModelApi s_models = {sizeof(SmsModelApi), modg_models_create, modg_models_destroy, modg_models_draw,
                               modg_models_draw_triangles, modg_models_frame, modg_models_hide_fludd,

@@ -1368,7 +1368,123 @@ extern "C" SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw)
 	if (!a || !at)
 		return 0;
 	void* made = port_spawn_copy(a, at->x, at->y, at->z, yaw);
-	return made ? obj(static_cast<TLiveActor*>(made)) : 0;
+	if (!made)
+		return 0;
+	TLiveActor* copy = static_cast<TLiveActor*>(made);
+	// an enemy manager moves and draws only its first mSLActiveEnemyNum (the rest wait, unseen, without
+	// collision): the copy is put among them, the one it changes places with still waiting as before
+	TEnemyManager* em = dynamic_cast<TEnemyManager*>(copy->getManager());
+	if (em && em->unk38) {
+		TObjManager* m   = em;
+		const int active = em->getActiveObjNum();
+		int at_          = -1;
+		for (int i = 0; i < m->mObjNum; i++)
+			if (m->unk18[i] == copy)
+				at_ = i;
+		if (at_ >= active && active < 255) {
+			THitActor* other = m->unk18[active];
+			m->unk18[active] = copy;
+			m->unk18[at_]    = other;
+			if (TLiveActor* o2 = dynamic_cast<TLiveActor*>(other))
+				o2->mInstanceIndex = at_;
+			copy->mInstanceIndex = active;
+			em->unk38->mSLActiveEnemyNum.value = (u8)(active + 1);
+		}
+	}
+	return obj(copy);
+}
+
+// ------------------------------------------------------------------ actor->set_alertness
+
+// How far and how soon an enemy's kind sees Mario: its manager's search parameters (those of all its kind
+// in the stage) at `scale` times the stage's own, distances and angles more, waits less.
+namespace {
+struct AlertParam {
+	TBaseParam* param;
+	float orig, written;
+	s32 origI, writtenI;
+};
+AlertParam s_alert[512];
+int s_alertCount;
+const char* const kAlertFar[] = {"mSLSearchLength", "mSLSearchHeight", "mSLSearchAware", "mSLGiveUpLength",
+                                 "mSLGiveUpHeight", "mSearchRange", "mSearchHeight", "mSearchDist",
+                                 "mSLCanSearchDist", "mSLSearchLengthOnObj", "mSLSearchAwareOnObj",
+                                 "mSLRecoverSearchDist", nullptr};
+const char* const kAlertAngle[] = {"mSLSearchAngle", "mSLSearchAngleOnObj", "mSLSightAngle", nullptr};
+const char* const kAlertWait[]  = {"mSLAttackWait", "mIsNotSearchTimerMax", "mStopSearchTimerMax",
+                                   "mSLSearchActorTimer", nullptr};
+int alertKind(const char* name)
+{
+	if (!name)
+		return 0;
+	for (int i = 0; kAlertFar[i]; i++)
+		if (!strcmp(name, kAlertFar[i]))
+			return 1;
+	for (int i = 0; kAlertAngle[i]; i++)
+		if (!strcmp(name, kAlertAngle[i]))
+			return 2;
+	for (int i = 0; kAlertWait[i]; i++)
+		if (!strcmp(name, kAlertWait[i]))
+			return 3;
+	return 0;
+}
+void alertParams(TParams* params, float scale)
+{
+	for (TBaseParam* p = params ? params->mHead : nullptr; p; p = p->next) {
+		const int kind = alertKind(p->name);
+		if (!kind)
+			continue;
+		AlertParam* r = nullptr;
+		for (int i = 0; i < s_alertCount && !r; i++)
+			if (s_alert[i].param == p)
+				r = &s_alert[i];
+		if (kind == 3) {
+			TParamT<s32>* q = static_cast<TParamT<s32>*>(p);
+			if (!r) {
+				if (s_alertCount >= 512)
+					continue;
+				r = &s_alert[s_alertCount++];
+				memset(r, 0, sizeof *r);
+				r->param = p, r->origI = q->value, r->writtenI = q->value;
+			} else if (q->value != r->writtenI)
+				r->origI = q->value; // (loaded again)
+			s32 v = (s32)((float)r->origI / scale + 0.5f);
+			q->value = r->writtenI = r->origI > 0 && v < 1 ? 1 : v;
+		} else {
+			TParamT<f32>* q = static_cast<TParamT<f32>*>(p);
+			if (!r) {
+				if (s_alertCount >= 512)
+					continue;
+				r = &s_alert[s_alertCount++];
+				memset(r, 0, sizeof *r);
+				r->param = p, r->orig = q->value, r->written = q->value;
+			} else if (q->value != r->written)
+				r->orig = q->value;
+			float v = r->orig * scale;
+			if (kind == 2 && v > 360.0f)
+				v = r->orig > 360.0f ? r->orig : 360.0f;
+			q->value = r->written = v;
+		}
+	}
+}
+} // namespace
+
+extern "C" int modg_actor_set_alertness(SmsObject o, float scale)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	scale = scale < 0.1f ? 0.1f : scale > 10.0f ? 10.0f : scale;
+	TEnemyManager* em = dynamic_cast<TEnemyManager*>(a->getManager());
+	TParams* own      = em ? (TParams*)em->unk38 : nullptr;
+	TSpineEnemy* e    = dynamic_cast<TSpineEnemy*>(a);
+	TParams* saved    = e ? (TParams*)e->getSaveParam() : nullptr;
+	if (!own && !saved)
+		return 0;
+	alertParams(own, scale);
+	if (saved != own)
+		alertParams(saved, scale);
+	return 1;
 }
 
 extern "C" int modg_actor_set_still(SmsObject o, int still)
@@ -1411,6 +1527,7 @@ void PortWorldStageSetup()
 	PortModelsDressReset();
 	memset(s_scaled, 0, sizeof s_scaled);
 	s_scaledCount = 0;
+	s_alertCount  = 0; // (the stage's parameters went with it)
 	PortWorldSparksReset();
 }
 
