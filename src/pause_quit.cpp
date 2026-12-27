@@ -393,6 +393,18 @@ float outlineWidth(const Ink& ink, int scale)
 	return best;
 }
 
+// The menu's own outline, measured on CONTINUE (pause_tx_1) at the disc's size: for Super Mario
+// Eclipse, whose menu has no EXIT AREA and whose words have a thinner outline than Sunshine's.
+float menuOutline()
+{
+	const Source tx1 = gamePicture("pause_tx_1", nullptr);
+	Ink ink;
+	memset(&ink, 0, sizeof ink);
+	const float r = decodeIA4(tx1, ink) ? outlineWidth(ink, 1) : kOutline;
+	inkFree(ink);
+	return r;
+}
+
 // The word's letters white in a black outline (anti-aliased), as a picture
 // with a native ResTIMG header like the menu's own: IA4 at the disc's size,
 // or IA8 with mipmaps down to the disc's size at a pack's.
@@ -490,7 +502,7 @@ const ResTIMG* render(const Ink& word, int scale, float outline, const ResTIMG& 
 // Mario 256 font, in the same style (white, in the menu's outline), at 4 times the size (sharp).
 #include "pause_quit_fallback.inc"
 
-const ResTIMG* renderFallback(int* layoutW, const ResTIMG* like)
+const ResTIMG* renderFallback(int* layoutW, const ResTIMG* like, float outline)
 {
 	ResTIMG plain;
 	memset(&plain, 0, sizeof plain);
@@ -503,7 +515,7 @@ const ResTIMG* renderFallback(int* layoutW, const ResTIMG* like)
 		return nullptr;
 	for (int i = 0; i < kFallbackPixW * kFallbackPixH; i++)
 		word.v[i] = ((kFallback[i / 2] >> (i & 1 ? 0 : 4)) & 15) / 15.0f;
-	const ResTIMG* art = render(word, kFallbackScale, kOutline * kFallbackScale, like ? *like : plain);
+	const ResTIMG* art = render(word, kFallbackScale, outline * kFallbackScale, like ? *like : plain);
 	inkFree(word);
 	*layoutW = art ? kFallbackW : 0;
 	return art;
@@ -568,7 +580,7 @@ const ResTIMG* make(bool pack, int* layoutW)
 			if (inkNew(tight, w, word.h)) {
 				for (int y = 0; y < word.h; y++)
 					memcpy(tight.v + y * w, word.v + y * word.w, sizeof(float) * w);
-				outline = outlineWidth(in.tx3, in.scale);
+				outline = tx3.img ? outlineWidth(in.tx3, in.scale) : menuOutline() * in.scale;
 				art     = render(tight, in.scale, outline, *like);
 				inkFree(tight);
 			}
@@ -589,10 +601,11 @@ const ResTIMG* make(bool pack, int* layoutW)
 		         like ? "found" : "missing");
 		if (!like)
 			gamePicture("pause_tx_1", &like); // CONTINUE's picture's settings, as the menu's words have
-		art = renderFallback(layoutW, like);
+		const float r = tx3.img ? kOutline : menuOutline();
+		art = renderFallback(layoutW, like, r);
 		w   = *layoutW * kFallbackScale;
 		in.scale = kFallbackScale;
-		outline  = kOutline * kFallbackScale;
+		outline  = r * kFallbackScale;
 	}
 	const bool font = art && !us && w == kFallbackW * kFallbackScale;
 	OSReport("[pause] QUIT GAME item: %s, %d x %d, outline %.2f%s\n",
