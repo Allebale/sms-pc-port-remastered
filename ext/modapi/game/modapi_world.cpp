@@ -1359,6 +1359,18 @@ extern "C" int modg_actor_set_model_turn(SmsObject o, float x, float y, float z)
 	return 1;
 }
 
+extern "C" void* port_spawn_copy(void* actor, float x, float y, float z, float yaw); // mp_spawn.cpp
+
+// A copy of one of the stage's objects at a place (actor->copy): made as the stage's loader made it
+extern "C" SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a || !at)
+		return 0;
+	void* made = port_spawn_copy(a, at->x, at->y, at->z, yaw);
+	return made ? obj(static_cast<TLiveActor*>(made)) : 0;
+}
+
 extern "C" int modg_actor_set_still(SmsObject o, int still)
 {
 	TLiveActor* a = liveActor(o);
