@@ -1712,31 +1712,105 @@ struct ModelColors {
 ModelColors s_modelColors[64];
 int s_modelColorsCount, s_modelColorsNext;
 
-// a model's main colours: its textures' texels (seen ones), grouped into four by k-means, the biggest
-// group first
+// a model's main colours, as much of it as each covers: each material's texture's texels (seen ones) in the
+// colour the material puts on them (its material, TEV or constant colour, when the texture is grey and that
+// colour is not: a grey picture tinted green), each material weighed by how much it draws (its shapes'
+// display lists); a material with no texture its colour alone. Grouped into four by k-means, the biggest
+// group first.
+float satOf(float r, float g, float b)
+{
+	const float hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
+	return hi > 1.0f ? (hi - lo) / hi : 0.0f;
+}
+const std::vector<float>& texelsOf(J3DTexture* tex, u16 i, std::vector<std::vector<float> >& texels, std::vector<uint8_t>& rgba)
+{
+	std::vector<float>& t = texels[i];
+	if (!t.empty())
+		return t;
+	ResTIMG* img = tex->getResTIMG(i);
+	if (!img || img->width == 0 || img->height == 0 || img->width > 1024 || img->height > 1024) {
+		t.push_back(-1);
+		return t;
+	}
+	const uint8_t* src  = (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->imageDataOffset);
+	const uint8_t* tlut = img->isIndexTexture ? (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->paletteOffset) : nullptr;
+	rgba.assign((size_t)img->width * img->height * 4, 0);
+	gx::decodeTexture(src, img->format, img->width, img->height, tlut, img->colorFormat, rgba.data());
+	const int n    = img->width * img->height;
+	const int step = n > 512 ? n / 512 : 1;
+	for (int k = 0; k < n; k += step) {
+		const uint8_t* q = &rgba[(size_t)k * 4];
+		if (q[3] >= 128)
+			t.push_back(q[0]), t.push_back(q[1]), t.push_back(q[2]);
+	}
+	if (t.empty())
+		t.push_back(-1);
+	return t;
+}
+// the most colourful of a material's colours so far (best: how colourful)
+void considerTint(float r, float g, float b, float tint[3], float& best, bool& tinted)
+{
+	r = r < 0 ? 0 : r > 255 ? 255 : r, g = g < 0 ? 0 : g > 255 ? 255 : g, b = b < 0 ? 0 : b > 255 ? 255 : b;
+	const float hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+	const float sat = satOf(r, g, b);
+	if (hi > 25 && sat > best)
+		best = sat, tint[0] = r, tint[1] = g, tint[2] = b, tinted = true;
+}
 int colorsOf(J3DModelData* data, SmsColor* out)
 {
 	J3DTexture* tex = data ? data->getTexture() : nullptr;
-	if (!tex || !tex->getNum())
+	if (!data || !data->getMaterialNum())
 		return 0;
-	std::vector<float> px; // r, g, b, weight
+	// each texture's texels, decoded once (up to 512 of them)
+	std::vector<std::vector<float> > texels(tex ? tex->getNum() : 0);
 	std::vector<uint8_t> rgba;
-	for (u16 i = 0; i < tex->getNum() && i < 16; i++) {
-		ResTIMG* img = tex->getResTIMG(i);
-		if (!img || img->width == 0 || img->height == 0 || img->width > 1024 || img->height > 1024)
+	std::vector<float> px; // r, g, b, weight
+	for (u16 mi = 0; mi < data->getMaterialNum(); mi++) {
+		J3DMaterial* mat = data->getMaterialNodePointer(mi);
+		J3DShape* shape  = mat ? mat->getShape() : nullptr;
+		if (!mat || !shape)
 			continue;
-		const uint8_t* src  = (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->imageDataOffset);
-		const uint8_t* tlut = img->isIndexTexture ? (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->paletteOffset) : nullptr;
-		rgba.assign((size_t)img->width * img->height * 4, 0);
-		gx::decodeTexture(src, img->format, img->width, img->height, tlut, img->colorFormat, rgba.data());
-		const int n    = img->width * img->height;
-		const int step = n > 4096 ? n / 4096 : 1; // (4096 a texture at most)
-		const float w  = (float)n / (float)((n + step - 1) / step); // each sample stands for that many texels
-		for (int k = 0; k < n; k += step) {
-			const uint8_t* p = &rgba[(size_t)k * 4];
-			if (p[3] < 128)
-				continue; // (not seen)
-			px.push_back(p[0]), px.push_back(p[1]), px.push_back(p[2]), px.push_back(w);
+		float weight = 0; // how much it draws
+		for (u32 g = 0; g < shape->getMtxGroupNum(); g++)
+			if (J3DShapeDraw* d = shape->getShapeDraw((u16)g))
+				weight += (float)d->getDisplayListSize();
+		if (weight <= 0)
+			continue;
+		// its colours: the most colourful of its material, TEV and constant colours
+		float tint[3] = {255, 255, 255}, best = 0.25f;
+		bool tinted = false;
+
+		if (J3DColorBlock* cb = mat->getColorBlock())
+			if (J3DGXColor* c = cb->getMatColor(0))
+				considerTint(c->color.r, c->color.g, c->color.b, tint, best, tinted);
+		J3DTevBlock* tb = mat->getTevBlock();
+		if (tb)
+			for (u32 k = 0; k < 3; k++) {
+				if (J3DGXColor* c = tb->getTevKColor(k))
+					considerTint(c->color.r, c->color.g, c->color.b, tint, best, tinted);
+				if (J3DGXColorS10* c = tb->getTevColor(k))
+					considerTint(c->color.r, c->color.g, c->color.b, tint, best, tinted);
+			}
+		const u16 texNo = tb ? tb->getTexNo(0) : 0xFFFF;
+		const std::vector<float>* t = tex && texNo < tex->getNum() ? &texelsOf(tex, texNo, texels, rgba) : nullptr;
+		if (!t || (*t)[0] < 0) { // no picture: its colour alone
+			if (tinted)
+				px.push_back(tint[0]), px.push_back(tint[1]), px.push_back(tint[2]), px.push_back(weight);
+			continue;
+		}
+		// the picture grey (on the whole) and the colour not: the picture's light in that colour
+		float sat = 0;
+		const int texCount = (int)t->size() / 3;
+		for (int k = 0; k < texCount; k++)
+			sat += satOf((*t)[k * 3], (*t)[k * 3 + 1], (*t)[k * 3 + 2]);
+		sat /= texCount;
+		const bool grey = sat < 0.18f && tinted;
+		const float each = weight / texCount;
+		for (int k = 0; k < texCount; k++) {
+			float r = (*t)[k * 3], g = (*t)[k * 3 + 1], b = (*t)[k * 3 + 2];
+			if (grey)
+				r = r * tint[0] / 255.0f, g = g * tint[1] / 255.0f, b = b * tint[2] / 255.0f;
+			px.push_back(r), px.push_back(g), px.push_back(b), px.push_back(each);
 		}
 	}
 	const int m = (int)px.size() / 4;
