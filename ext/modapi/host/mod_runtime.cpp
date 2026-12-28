@@ -1165,7 +1165,7 @@ const SmsGameApi s_game = {
 	modg_cube_count,    apiInCube,       apiObjectCount,      apiObjectInfo,         apiGround,
 	modg_object_type,   modg_object_health, apiSetHudHidden,     apiHudHidden,
 	modg_object_set_color, modg_object_set_tint, modg_particle, modg_ray, modg_splash, modg_clean_goop, modg_wall_at, apiSetViewDistance,
-	modg_out_of_walls,  modg_object_particle, modg_fludd_says, apiLanguage,
+	modg_out_of_walls,  modg_object_particle, modg_fludd_says, apiLanguage, modg_object_set_coat,
 };
 
 int apiPlayerGet(SmsPlayer* out)

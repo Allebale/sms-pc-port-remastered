@@ -2525,6 +2525,7 @@ void flushBatch() {
         const float c[4] = {float(t >> 24) / 255.0f, float((t >> 16) & 255) / 255.0f, float((t >> 8) & 255) / 255.0f,
                             float(t & 255) / 255.0f};
         glUniform4fv(sp->uObjTint, 1, c);
+        if (sp->uObjCover >= 0) glUniform1f(sp->uObjCover, objectTintCoverNow() ? 1.0f : 0.0f);
     }
 
     uploadUniforms(sp, texW, texH);
@@ -3585,6 +3586,16 @@ void GXPC_SetObjectAlpha(float alpha) {
     if (alpha == s_objectAlpha) return;
     flushBatch();
     s_objectAlpha = alpha;
+}
+
+// GXPC_SetObjectTintCover: the tint now a coat (over light parts too), 0 as ever
+static int s_objectCover = 0;
+int objectTintCoverNow() { return s_objectCover; }
+void GXPC_SetObjectTintCover(int cover) {
+    cover = cover ? 1 : 0;
+    if (cover == s_objectCover) return;
+    flushBatch();
+    s_objectCover = cover;
 }
 
 void GXPC_SetObjectTint(uint32_t rgba) {
