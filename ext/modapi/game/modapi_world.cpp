@@ -1827,6 +1827,22 @@ extern "C" const char* modg_actor_class_name(SmsObject o)
 	return raw;
 }
 
+// The game's class of the manager it belongs to ("TKinopioManager", "TPeachManager": the characters are all
+// one class, their managers tell them apart), "" with none.
+extern "C" const char* modg_actor_manager_class(SmsObject o)
+{
+	TLiveActor* a   = liveActor(o);
+	TLiveManager* m = a ? a->getManager() : nullptr;
+	if (!m)
+		return "";
+	const char* raw = typeid(*m).name();
+	while (*raw >= '0' && *raw <= '9')
+		raw++;
+	if (!strncmp(raw, "class ", 6))
+		raw += 6;
+	return raw;
+}
+
 extern "C" int modg_actor_set_alertness(SmsObject o, float scale)
 {
 	TLiveActor* a = liveActor(o);
