@@ -1,0 +1,55 @@
+Reason: a mod speeding an actor's animations up or slowing them down (api->actor->set_anim_speed,
+ext/modapi/game/modapi_world.cpp: faster enemies, whose moves wait for their animations: Pokeys between
+jumps, Bloopers between steps). The faster rate stays on its frame control (port_anim_rate keeps the
+game's own apart), so the game's checks of frames passed (checkPass) see the whole step: put back after
+it, they missed frames and those enemies stood shaking. port_mactor_anim_speed is 1 for every model no
+mod changed, so nothing else changes.
+
+
+--- a/src/M3DUtil/MActor.cpp
++++ b/src/M3DUtil/MActor.cpp
+@@ -475,8 +475,36 @@
+ 	return unk0;
+ }
+ 
++#ifdef TARGET_PC
++// port: how fast a mod has this model's animations run (api->actor->set_anim_speed), 1 as they are; and
++// each sped-up frame control's own rate (the game's, kept apart from the one it runs at)
++extern "C" float port_mactor_anim_speed(const MActor* actor);
++extern "C" float port_anim_rate(const void* ctrl, float now, float speed);
++static void portFrameCtrlUpdate(J3DFrameCtrl* ctrl, float speed)
++{
++	// the rate left at the speed (not put back after the step): the game's checks of frames passed
++	// (checkPass) then look over the whole of the faster step, so none is missed; the game's own rate
++	// comes back when the speed is 1 again or the game sets one of its own
++	const f32 rate = port_anim_rate(ctrl, ctrl->getRate(), speed);
++	if (rate != ctrl->getRate())
++		ctrl->setRate(rate);
++	ctrl->update();
++}
++#endif
++
+ void MActor::frameUpdate()
+ {
++#ifdef TARGET_PC
++	const float speed = port_mactor_anim_speed(this);
++	for (int i = ANM_TYPE_FIRST; i < ANM_TYPE_COUNT; ++i)
++		if (mAnmByType[i] && mAnmByType[i]->getCurIdx() >= 0)
++			portFrameCtrlUpdate(mAnmByType[i]->getFrameCtrl(), speed);
++
++	if (unk10)
++		for (int i = 0; i < MActorGetUnk0(mAnmData); ++i)
++			if (unk10[i]->getCurIdx() >= 0)
++				portFrameCtrlUpdate(unk10[i]->getFrameCtrl(), speed);
++#else
+ 	for (int i = ANM_TYPE_FIRST; i < ANM_TYPE_COUNT; ++i)
+ 		if (mAnmByType[i] && mAnmByType[i]->getCurIdx() >= 0)
+ 			mAnmByType[i]->getFrameCtrl()->update();
+@@ -485,6 +513,7 @@
+ 		for (int i = 0; i < MActorGetUnk0(mAnmData); ++i)
+ 			if (unk10[i]->getCurIdx() >= 0)
+ 				unk10[i]->getFrameCtrl()->update();
++#endif
+ }
+ 
+ void MActor::matAnmFrameUpdate()

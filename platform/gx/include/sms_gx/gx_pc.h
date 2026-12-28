@@ -383,6 +383,9 @@ void GXPC_ClearGoopTints(void);
 // a mid-grey pixel takes the colour, darker ones darker, lighter ones towards
 // white; the alpha says how far towards that. Game thread, as GX calls are.
 void GXPC_SetObjectTint(uint32_t rgba);
+// One object drawn see-through (alpha 1: as it is), mixed over what is behind it by alpha, not writing
+// depth (the mod API's actor->set_model_alpha). Set round its draws like the tint.
+void GXPC_SetObjectAlpha(float alpha);
 
 /* Statistics for the current frame (reset by GXCopyDisp). */
 typedef struct GXPCStats {

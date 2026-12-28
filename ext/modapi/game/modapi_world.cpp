@@ -18,6 +18,22 @@
 #include <Enemy/Telesa.hpp>
 #include <Enemy/Conductor.hpp>
 #include <Enemy/EnemyManager.hpp>
+#include <JSystem/ResTIMG.hpp>
+#include <JSystem/J3D/J3DGraphBase/J3DTexture.hpp>
+#include <vector>
+#include <typeinfo>
+#include <Enemy/Gesso.hpp>
+#include <Enemy/Igaiga.hpp>
+#include <Enemy/HauntLeg.hpp>
+#include <Enemy/Rocket.hpp>
+#include <Enemy/ChuuHana.hpp>
+#include <Enemy/PoiHana.hpp>
+#include <Enemy/TamaNoko.hpp>
+#include <Enemy/NameKuri.hpp>
+#include <Enemy/Emario.hpp>
+#include <Enemy/EnemyMario.hpp>
+#include <Enemy/HanaSamboObj.hpp>
+#include <JSystem/JKernel/JKRHeap.hpp>
 #include <MSound/MSound.hpp>
 #include <Map/Map.hpp>
 #include <Map/MapData.hpp>
@@ -1244,18 +1260,20 @@ extern "C" void modg_parts_forget(void)
 // ------------------------------------------------------------------ actors' models scaled (actor->set_model_scale)
 
 namespace {
-struct Scaled {
+struct Scaled { // a mod's size, turn or hold on an actor (set_model_scale, set_model_turn, set_still)
 	TLiveActor* actor;
 	f32 scale;
+	f32 tx, ty, tz; // degrees about the world's x, z, y
+	bool still;
 };
 const int kMostScaled = 128; // (16 was too few: a level with its elves, Santa and reindeer hidden had some shown again)
 Scaled s_scaled[kMostScaled];
 int s_scaledCount; // in use, the slots below it
 } // namespace
 
-// An actor's model scaled about its middle (its joints' middle), all of it alike, and its skin's
-// matrices made again: as it is posed this tick
-void PortActorModelScale(TLiveActor* a, f32 sc)
+// An actor's model scaled and turned about its middle (its joints' middle), all of it alike, and its
+// skin's matrices made again: as it is posed this tick
+void PortActorModelScale(TLiveActor* a, f32 sc, f32 tx = 0.0f, f32 ty = 0.0f, f32 tz = 0.0f)
 {
 	J3DModel* md = a && a->mMActor ? a->mMActor->getModel() : 0;
 	J3DModelData* data = md ? md->getModelData() : 0;
@@ -1271,6 +1289,15 @@ void PortActorModelScale(TLiveActor* a, f32 sc)
 	Mtx toOrigin, scale, back, about, tmp;
 	MTXTrans(toOrigin, -cx, -cy, -cz);
 	MTXScale(scale, sc, sc, sc);
+	if (tx != 0.0f || ty != 0.0f || tz != 0.0f) { // turned: x, then z, then y, after its size
+		Mtx rx, ry, rz, t1, t2;
+		MTXRotRad(rx, 'x', tx * 3.14159265f / 180.0f);
+		MTXRotRad(rz, 'z', tz * 3.14159265f / 180.0f);
+		MTXRotRad(ry, 'y', ty * 3.14159265f / 180.0f);
+		MTXConcat(rx, scale, t1);
+		MTXConcat(rz, t1, t2);
+		MTXConcat(ry, t2, scale);
+	}
 	MTXTrans(back, cx, cy, cz);
 	MTXConcat(scale, toOrigin, tmp);
 	MTXConcat(back, tmp, about);
@@ -1293,10 +1320,38 @@ extern "C" void port_live_actor_posed(TLiveActor* a)
 		if (s_scaled[i].actor == a) {
 			if (a->checkLiveFlag(LIVE_FLAG_DEAD) && !a->mMActor) // gone
 				s_scaled[i].actor = 0;
-			else
-				PortActorModelScale(a, s_scaled[i].scale);
+			else if (s_scaled[i].scale < 0.999f || s_scaled[i].scale > 1.001f || s_scaled[i].tx != 0.0f ||
+			         s_scaled[i].ty != 0.0f || s_scaled[i].tz != 0.0f)
+				PortActorModelScale(a, s_scaled[i].scale, s_scaled[i].tx, s_scaled[i].ty, s_scaled[i].tz);
 			return;
 		}
+}
+
+// the actor's slot (made when `make`), or null
+Scaled* scaledOf(TLiveActor* a, bool make)
+{
+	int freeSlot = -1;
+	for (int i = 0; i < kMostScaled; i++) {
+		if (s_scaled[i].actor == a)
+			return &s_scaled[i];
+		if (freeSlot < 0 && !s_scaled[i].actor)
+			freeSlot = i;
+	}
+	if (!make)
+		return 0;
+	if (freeSlot < 0)
+		freeSlot = 0; // (the oldest asked makes way)
+	Scaled& s = s_scaled[freeSlot];
+	s.actor = a, s.scale = 1.0f, s.tx = s.ty = s.tz = 0.0f, s.still = false;
+	if (freeSlot + 1 > s_scaledCount)
+		s_scaledCount = freeSlot + 1;
+	return &s;
+}
+// nothing asked of it any more: its slot free
+void scaledTidy(Scaled* s)
+{
+	if (s && s->scale > 0.999f && s->scale < 1.001f && s->tx == 0.0f && s->ty == 0.0f && s->tz == 0.0f && !s->still)
+		s->actor = 0;
 }
 
 extern "C" int modg_actor_set_model_scale(SmsObject o, float scale)
@@ -1305,27 +1360,614 @@ extern "C" int modg_actor_set_model_scale(SmsObject o, float scale)
 	if (!a)
 		return 0;
 	const bool none = scale > 0.999f && scale < 1.001f;
-	int freeSlot = -1;
-	for (int i = 0; i < kMostScaled; i++) {
-		if (s_scaled[i].actor == a) {
-			if (none)
-				s_scaled[i].actor = 0;
+	Scaled* s = scaledOf(a, !none);
+	if (!s)
+			return 1;
+	s->scale = none ? 1.0f : scale > 0.001f ? scale : 0.001f;
+	scaledTidy(s);
+		return 1;
+}
+
+extern "C" int modg_actor_set_model_turn(SmsObject o, float x, float y, float z)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	const bool none = x == 0.0f && y == 0.0f && z == 0.0f;
+	Scaled* s = scaledOf(a, !none);
+	if (!s)
+	return 1;
+	s->tx = x, s->ty = y, s->tz = z;
+	scaledTidy(s);
+	return 1;
+}
+
+extern "C" void* port_spawn_copy(void* actor, float x, float y, float z, float yaw); // mp_spawn.cpp
+
+// An enemy manager moves and draws only its first mSLActiveEnemyNum (the rest wait, unseen, without
+// collision): `a` is put among them, the one it changes places with waiting as before.
+static void activeAmong(TLiveActor* a)
+{
+	TEnemyManager* em = a ? dynamic_cast<TEnemyManager*>(a->getManager()) : nullptr;
+	if (!em || !em->unk38)
+		return;
+	TObjManager* m   = em;
+	const int active = em->getActiveObjNum();
+	int at_          = -1;
+	for (int i = 0; i < m->mObjNum; i++)
+		if (m->unk18[i] == a)
+			at_ = i;
+	if (at_ < active || active >= 255)
+		return;
+	THitActor* other = m->unk18[active];
+	m->unk18[active] = a;
+	m->unk18[at_]    = other;
+	if (TLiveActor* o2 = dynamic_cast<TLiveActor*>(other))
+		o2->mInstanceIndex = at_;
+	a->mInstanceIndex = active;
+	em->unk38->mSLActiveEnemyNum.value = (u8)(active + 1);
+}
+
+static int s_appearMade; // new ones actor->appear made this stage
+
+// A Pokey's head (and a Pokey) takes a flower from the flower manager when it first hides
+// (initFlower), and the game has made only as many as the stage's own need: a copy or a new one is
+// given one of its own, made now.
+static void giveFlower(TLiveActor* a)
+{
+	TSamboHead* head = dynamic_cast<TSamboHead*>(a);
+	THanaSambo* hana = dynamic_cast<THanaSambo*>(a);
+	if ((!head || head->mFlower) && (!hana || hana->mFlower))
+		return;
+	TEnemyManager* fm = gpConductor ? dynamic_cast<TEnemyManager*>(gpConductor->getManagerByName("サンボフラワーマネージャー")) : nullptr;
+	if (!fm)
+		return;
+	TObjManager* m = fm;
+	if (m->mObjNum >= m->mCapacity) {
+		const int more   = m->mCapacity + (m->mCapacity < 8 ? 8 : m->mCapacity / 2);
+		THitActor** list = new THitActor*[more];
+		memcpy(list, m->unk18, sizeof(THitActor*) * m->mObjNum);
+		m->unk18     = list;
+		m->mCapacity = more;
+	}
+	const int before = m->mObjNum;
+	if (!fm->createEnemy() || m->mObjNum != before + 1)
+		return;
+	TSamboFlower* flower = dynamic_cast<TSamboFlower*>(m->unk18[before]);
+	if (!flower)
+		return;
+	activeAmong(flower);
+	flower->reset();
+	flower->onLiveFlag(LIVE_FLAG_DEAD); // (as the waiting ones: brought out by its Pokey)
+	flower->onHitFlag(HIT_FLAG_NO_COLLISION);
+	if (head)
+		head->mFlower = flower;
+	else
+		hana->mFlower = flower;
+}
+
+// Not Shadow Mario (one of him at a time: the stage's events follow him), nor a Pokey's flower (its
+// head brings it out)
+static bool copyable(TLiveActor* a)
+{
+	return a && !dynamic_cast<TEMario*>(a) && !dynamic_cast<TSamboFlower*>(a);
+}
+
+// Some managers set up each of their enemies once the stage's are made (initSetEnemies: a Swoopin' Stu's
+// pollution brain, colours, a flower...): an enemy made later (a copy, a new one) gets the same, the
+// manager run over it alone. Those whose set-up is the whole manager's (the goop models of Igaiga,
+// Gesso, Gorogoro) get no new ones.
+static bool newOnesWork(TLiveActor* a)
+{
+	TLiveManager* m = a ? a->getManager() : nullptr;
+	return m && !dynamic_cast<TIgaigaManager*>(m) && !dynamic_cast<TGessoManager*>(m) &&
+	       !dynamic_cast<TGorogoroManager*>(m);
+}
+static void setUpNew(TLiveActor* a)
+{
+	TLiveManager* lm = a ? a->getManager() : nullptr;
+	if (!dynamic_cast<TNameKuriManager*>(lm) && !dynamic_cast<TFireHamuKuriManager*>(lm) &&
+	    !dynamic_cast<TTamaNokoManager*>(lm) && !dynamic_cast<TPoiHanaManager*>(lm) &&
+	    !dynamic_cast<TChuuHanaManager*>(lm) && !dynamic_cast<TRocketManager*>(lm) &&
+	    !dynamic_cast<THauntLegManager*>(lm))
+		return;
+	TSmallEnemyManager* sm = static_cast<TSmallEnemyManager*>(lm);
+	TObjManager* m         = sm;
+	THitActor* one[1]      = {a};
+	THitActor** list       = m->unk18;
+	const s32 num = m->mObjNum, cap = m->mCapacity;
+	const JGeometry::TVec3<f32> at = a->mPosition;
+	m->unk18 = one, m->mObjNum = 1, m->mCapacity = 1;
+	sm->initSetEnemies();
+	m->unk18 = list, m->mObjNum = num, m->mCapacity = cap;
+	a->mPosition = at; // (some put theirs on a path)
+}
+
+// Another enemy of `o`'s kind brought out at `at` (actor->appear), as the game brings one out of goo: one of
+// its manager's waiting ones (dead), else a new one made as the stage start made them. Null when it cannot be.
+extern "C" SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at)
+{
+	TLiveActor* a     = liveActor(o);
+	TEnemyManager* em = copyable(a) ? dynamic_cast<TEnemyManager*>(a->getManager()) : nullptr;
+	if (!em || !at)
+		return 0;
+	TObjManager* m  = em;
+	TSpineEnemy* e  = nullptr;
+	if (a->checkLiveFlag(LIVE_FLAG_DEAD)) // a defeated one itself: back again (a respawn)
+		e = dynamic_cast<TSpineEnemy*>(a);
+	for (int i = 0; i < m->mObjNum && !e; i++) {
+		TSpineEnemy* w = dynamic_cast<TSpineEnemy*>(m->unk18[i]);
+		if (w && w != a && w->checkLiveFlag(LIVE_FLAG_DEAD))
+			e = w;
+	}
+	if (!e) {
+		if (!newOnesWork(a))
+			return 0;
+		JKRHeap* heap = JKRHeap::getCurrentHeap();
+		if (s_appearMade >= 128 || (heap && (u32)heap->getTotalFreeSize() < (1u << 20)))
+			return 0;
+		if (m->mObjNum >= m->mCapacity) { // room for one more (the old array stays on the stage's heap)
+			const int more   = m->mCapacity + (m->mCapacity < 8 ? 8 : m->mCapacity / 2);
+			THitActor** list = new THitActor*[more];
+			memcpy(list, m->unk18, sizeof(THitActor*) * m->mObjNum);
+			m->unk18     = list;
+			m->mCapacity = more;
+		}
+		const int before = m->mObjNum;
+		if (!em->createEnemy() || m->mObjNum != before + 1)
+			return 0;
+		e = dynamic_cast<TSpineEnemy*>(m->unk18[before]);
+		if (!e)
+			return 0;
+		setUpNew(e);
+		s_appearMade++;
+	}
+	activeAmong(e);
+	giveFlower(e);
+	const JGeometry::TVec3<f32> p(at->x, at->y, at->z);
+	e->resetToPosition(p);
+	return obj(e);
+}
+
+// A copy of one of the stage's objects at a place (actor->copy): made as the stage's loader made it
+extern "C" SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw)
+{
+	TLiveActor* a = liveActor(o);
+	if (!copyable(a) || !newOnesWork(a) || !at)
+		return 0;
+	void* made = port_spawn_copy(a, at->x, at->y, at->z, yaw);
+	if (!made)
+		return 0;
+	TLiveActor* copy = static_cast<TLiveActor*>(made);
+	activeAmong(copy);
+	setUpNew(copy);
+	giveFlower(copy);
+	return obj(copy);
+}
+
+// ------------------------------------------------------------------ actor->set_alertness
+
+// How far and how soon an enemy's kind sees Mario: its manager's search parameters (those of all its kind
+// in the stage) at `scale` times the stage's own, distances and angles more, waits less.
+namespace {
+struct AlertParam {
+	TBaseParam* param;
+	float orig, written;
+	s32 origI, writtenI;
+};
+AlertParam s_alert[512];
+int s_alertCount;
+const char* const kAlertFar[] = {"mSLSearchLength", "mSLSearchHeight", "mSLSearchAware", "mSLGiveUpLength",
+                                 "mSLGiveUpHeight", "mSearchRange", "mSearchHeight", "mSearchDist",
+                                 "mSLCanSearchDist", "mSLSearchLengthOnObj", "mSLSearchAwareOnObj",
+                                 "mSLRecoverSearchDist", "mSLAppearDist", "mSLHideDist", "mSLAttackDist",
+                                 "mSLSeedShootRange", nullptr};
+const char* const kAlertAngle[] = {"mSLSearchAngle", "mSLSearchAngleOnObj", "mSLSightAngle", nullptr};
+const char* const kAlertWait[]  = {"mSLAttackWait", "mIsNotSearchTimerMax", "mStopSearchTimerMax",
+                                   "mSLSearchActorTimer", "mSLJumpPrepareTime", "mSLAttackInterval",
+                                   "mSLSeedShootInterval", nullptr};
+int alertKind(const char* name)
+{
+	if (!name)
+		return 0;
+	for (int i = 0; kAlertFar[i]; i++)
+		if (!strcmp(name, kAlertFar[i]))
+			return 1;
+	for (int i = 0; kAlertAngle[i]; i++)
+		if (!strcmp(name, kAlertAngle[i]))
+			return 2;
+	for (int i = 0; kAlertWait[i]; i++)
+		if (!strcmp(name, kAlertWait[i]))
+			return 3;
+	return 0;
+}
+void alertParams(TParams* params, float scale)
+{
+	for (TBaseParam* p = params ? params->mHead : nullptr; p; p = p->next) {
+		const int kind = alertKind(p->name);
+		if (!kind)
+			continue;
+		AlertParam* r = nullptr;
+		for (int i = 0; i < s_alertCount && !r; i++)
+			if (s_alert[i].param == p)
+				r = &s_alert[i];
+		if (kind == 3) {
+			TParamT<s32>* q = static_cast<TParamT<s32>*>(p);
+			if (!r) {
+				if (s_alertCount >= 512)
+					continue;
+				r = &s_alert[s_alertCount++];
+				memset(r, 0, sizeof *r);
+				r->param = p, r->origI = q->value, r->writtenI = q->value;
+			} else if (q->value != r->writtenI)
+				r->origI = q->value; // (loaded again)
+			s32 v = (s32)((float)r->origI / scale + 0.5f);
+			q->value = r->writtenI = r->origI > 0 && v < 1 ? 1 : v;
+		} else {
+			TParamT<f32>* q = static_cast<TParamT<f32>*>(p);
+			if (!r) {
+				if (s_alertCount >= 512)
+					continue;
+				r = &s_alert[s_alertCount++];
+				memset(r, 0, sizeof *r);
+				r->param = p, r->orig = q->value, r->written = q->value;
+			} else if (q->value != r->written)
+				r->orig = q->value;
+			float v = r->orig * scale;
+			if (kind == 2 && v > 360.0f)
+				v = r->orig > 360.0f ? r->orig : 360.0f;
+			q->value = r->written = v;
+		}
+	}
+}
+} // namespace
+
+// ------------------------------------------------------------------ actor->set_anim_speed
+
+namespace {
+struct AnimSpeed {
+	const MActor* model;
+	float speed;
+};
+AnimSpeed s_animSpeed[256];
+int s_animSpeedCount;
+} // namespace
+
+// MActor::frameUpdate (decomp patch zzzzzzzzzzzzzzzzzz-mactor-anim-speed): how fast this model's
+// animations run, 1 as they are
+extern "C" float port_mactor_anim_speed(const MActor* model)
+{
+	for (int i = 0; i < s_animSpeedCount; i++)
+		if (s_animSpeed[i].model == model)
+			return s_animSpeed[i].speed;
+	return 1.0f;
+}
+
+// MActor::frameUpdate's frame controls run faster: each one's own rate (the game's) and the one it was
+// left at; the rate to run at now. A rate not the one left is the game's own, new (it set one).
+namespace {
+struct CtrlRate {
+	const void* ctrl;
+	float own, left;
+};
+CtrlRate s_ctrlRates[512];
+int s_ctrlRateCount;
+} // namespace
+extern "C" float port_anim_rate(const void* ctrl, float now, float speed)
+{
+	int at = -1;
+	for (int i = 0; i < s_ctrlRateCount; i++)
+		if (s_ctrlRates[i].ctrl == ctrl) {
+			at = i;
+			break;
+		}
+	if (speed == 1.0f) { // as it was: its own rate back (when it is still the one left), forgotten
+		if (at < 0)
+			return now;
+		const float back = now == s_ctrlRates[at].left ? s_ctrlRates[at].own : now;
+		s_ctrlRates[at] = s_ctrlRates[--s_ctrlRateCount];
+		return back;
+	}
+	if (at < 0) {
+		if (s_ctrlRateCount >= 512)
+			return now; // (no room: at its own rate)
+		at = s_ctrlRateCount++;
+		s_ctrlRates[at].ctrl = ctrl, s_ctrlRates[at].own = now, s_ctrlRates[at].left = now * speed;
+	} else if (now != s_ctrlRates[at].left)
+		s_ctrlRates[at].own = now; // the game set a new rate of its own
+	s_ctrlRates[at].left = s_ctrlRates[at].own * speed;
+	return s_ctrlRates[at].left;
+}
+
+extern "C" int modg_actor_set_anim_speed(SmsObject o, float speed)
+{
+	TLiveActor* a = liveActor(o);
+	MActor* m     = a ? a->getMActor() : nullptr;
+	if (!m)
+		return 0;
+	speed = speed < 0.1f ? 0.1f : speed > 8.0f ? 8.0f : speed;
+	for (int i = 0; i < s_animSpeedCount; i++)
+		if (s_animSpeed[i].model == m) {
+			if (speed == 1.0f)
+				s_animSpeed[i] = s_animSpeed[--s_animSpeedCount];
 			else
-				s_scaled[i].scale = scale;
+				s_animSpeed[i].speed = speed;
 			return 1;
 		}
-		if (freeSlot < 0 && !s_scaled[i].actor)
-			freeSlot = i;
-	}
-	if (none)
+	if (speed == 1.0f)
 		return 1;
-	if (freeSlot < 0)
-		freeSlot = 0; // (the oldest asked makes way)
-	s_scaled[freeSlot].actor = a;
-	s_scaled[freeSlot].scale = scale > 0.001f ? scale : 0.001f;
-	if (freeSlot + 1 > s_scaledCount)
-		s_scaledCount = freeSlot + 1;
+	if (s_animSpeedCount >= 256)
+		return 0;
+	s_animSpeed[s_animSpeedCount].model = m;
+	s_animSpeed[s_animSpeedCount].speed = speed;
+	s_animSpeedCount++;
 	return 1;
+}
+
+// ------------------------------------------------------------------ actor->colors
+
+namespace gx {
+void decodeTexture(const uint8_t* src, uint32_t fmt, uint32_t w, uint32_t h, const uint8_t* tlut, uint32_t tlutFmt,
+                   uint8_t* out); // platform/gx/src/gx_texture.cpp
+}
+
+namespace {
+struct ModelColors {
+	const J3DModelData* data;
+	int count;
+	SmsColor colors[4];
+};
+ModelColors s_modelColors[64];
+int s_modelColorsCount, s_modelColorsNext;
+
+// a model's main colours: its textures' texels (seen ones), grouped into four by k-means, the biggest
+// group first
+int colorsOf(J3DModelData* data, SmsColor* out)
+{
+	J3DTexture* tex = data ? data->getTexture() : nullptr;
+	if (!tex || !tex->getNum())
+		return 0;
+	std::vector<float> px; // r, g, b, weight
+	std::vector<uint8_t> rgba;
+	for (u16 i = 0; i < tex->getNum() && i < 16; i++) {
+		ResTIMG* img = tex->getResTIMG(i);
+		if (!img || img->width == 0 || img->height == 0 || img->width > 1024 || img->height > 1024)
+			continue;
+		const uint8_t* src  = (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->imageDataOffset);
+		const uint8_t* tlut = img->isIndexTexture ? (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->paletteOffset) : nullptr;
+		rgba.assign((size_t)img->width * img->height * 4, 0);
+		gx::decodeTexture(src, img->format, img->width, img->height, tlut, img->colorFormat, rgba.data());
+		const int n    = img->width * img->height;
+		const int step = n > 4096 ? n / 4096 : 1; // (4096 a texture at most)
+		const float w  = (float)n / (float)((n + step - 1) / step); // each sample stands for that many texels
+		for (int k = 0; k < n; k += step) {
+			const uint8_t* p = &rgba[(size_t)k * 4];
+			if (p[3] < 128)
+				continue; // (not seen)
+			px.push_back(p[0]), px.push_back(p[1]), px.push_back(p[2]), px.push_back(w);
+		}
+	}
+	const int m = (int)px.size() / 4;
+	if (m == 0)
+		return 0;
+	float c[4][3];
+	for (int g = 0; g < 4; g++) { // started spread over the samples
+		const int k = (int)((long long)m * (2 * g + 1) / 8);
+		for (int q = 0; q < 3; q++)
+			c[g][q] = px[(size_t)k * 4 + q];
+	}
+	float sum[4][3], wt[4];
+	for (int it = 0; it < 8; it++) {
+		memset(sum, 0, sizeof sum), memset(wt, 0, sizeof wt);
+		for (int k = 0; k < m; k++) {
+			const float* p = &px[(size_t)k * 4];
+			int best = 0;
+			float bd = 1e30f;
+			for (int g = 0; g < 4; g++) {
+				const float dr = p[0] - c[g][0], dg = p[1] - c[g][1], db = p[2] - c[g][2], d = dr * dr + dg * dg + db * db;
+				if (d < bd)
+					bd = d, best = g;
+			}
+			for (int q = 0; q < 3; q++)
+				sum[best][q] += p[q] * p[3];
+			wt[best] += p[3];
+		}
+		for (int g = 0; g < 4; g++)
+			if (wt[g] > 0)
+				for (int q = 0; q < 3; q++)
+					c[g][q] = sum[g][q] / wt[g];
+	}
+	int order[4] = {0, 1, 2, 3}, n = 0;
+	for (int a = 0; a < 4; a++)
+		for (int b = a + 1; b < 4; b++)
+			if (wt[order[b]] > wt[order[a]]) {
+				const int t = order[a];
+				order[a] = order[b], order[b] = t;
+			}
+	for (int a = 0; a < 4; a++)
+		if (wt[order[a]] > 0) {
+			const float* q = c[order[a]];
+			out[n++] = ((SmsColor)(q[0] + 0.5f) << 24) | ((SmsColor)(q[1] + 0.5f) << 16) | ((SmsColor)(q[2] + 0.5f) << 8) |
+			           (SmsColor)(255.0f * wt[order[a]] / (wt[0] + wt[1] + wt[2] + wt[3]) + 0.5f);
+		}
+	return n;
+}
+// the tint a character's first colour change put on its body's material (SMS_InitChangeNpcColor), from
+// the packet's user data: a material colour (0), or a TEV colour (1, 9: alone or with a konst colour),
+// brought up to full brightness
+bool npcBodyColor(TBaseNPC* npc, SmsColor* out)
+{
+	const u32 idx = npc->getActorType() - 0x4000001;
+	if (idx > 28)
+		return false;
+	const TNpcInitInfo* info = SMSGetNpcInitData(idx);
+	const TColorChangeInfo* body = info ? info->unk34[0][0] : nullptr;
+	J3DModel* model = npc->getMActor() ? npc->getMActor()->getModel() : nullptr;
+	if (!body || !body->unk4 || !model)
+		return false;
+	J3DModelData* data = model->getModelData();
+	const int mat = data->getMaterialName() ? data->getMaterialName()->getIndex(body->unk4) : -1;
+	if (mat < 0 || mat >= data->getMaterialNum())
+		return false;
+	J3DMaterial* m = data->getMaterialNodePointer((u16)mat);
+	if (!m || !m->getShape())
+		return false;
+	J3DShapePacket* pk = model->getShapePacket(m->getShape()->getIndex());
+	const void* ud = pk ? (const void*)pk->getUserArea() : nullptr;
+	if (!ud)
+		return false;
+	struct One {
+		u32 kind;
+		u32 reg;
+		const void* color;
+	};
+	const One* one = (const One*)ud;
+	float r, g, b;
+	if (one->kind == 0 && one->color) {
+		const GXColor* c = (const GXColor*)one->color;
+		r = c->r, g = c->g, b = c->b;
+	} else if ((one->kind == 1 || one->kind == 9) && one->color) {
+		const GXColorS10* c = (const GXColorS10*)one->color;
+		r = c->r, g = c->g, b = c->b;
+	} else
+		return false;
+	r = r < 0 ? 0 : r, g = g < 0 ? 0 : g, b = b < 0 ? 0 : b;
+	const float hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+	if (hi < 1.0f)
+		return false;
+	const float k = 255.0f / hi;
+	*out = ((SmsColor)(r * k) << 24) | ((SmsColor)(g * k) << 16) | ((SmsColor)(b * k) << 8) | 255u;
+	return true;
+}
+} // namespace
+
+// Its model's main colours, the most of it first (each one's alpha: how much of it, out of 255); the
+// number written, up to `max` (4 at most), 0 with no textures to go by
+extern "C" int modg_actor_colors(SmsObject o, SmsColor* out, int max)
+{
+	TLiveActor* a     = liveActor(o);
+	// a Gooble (TNameKuri): each one is tinted a colour of its own (its TEV colour, nameKuriTevColorData),
+	// not its picture's: that colour, brought up to full brightness, all of it
+	if (TNameKuri* nk = dynamic_cast<TNameKuri*>(a)) {
+		if (!out || max <= 0)
+			return 0;
+		float r = nk->unk1C4.r, g = nk->unk1C4.g, b = nk->unk1C4.b;
+		r = r < 0 ? 0 : r, g = g < 0 ? 0 : g, b = b < 0 ? 0 : b;
+		const float hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+		if (hi > 1.0f) {
+			const float k = 255.0f / hi;
+			out[0] = ((SmsColor)(r * k) << 24) | ((SmsColor)(g * k) << 16) | ((SmsColor)(b * k) << 8) | 255u;
+			return 1;
+		}
+	}
+	// a character (TBaseNPC): tinted when it is made, its body (a Pianta's, a Noki's) one of its kind's
+	// colours (its first colour change, NpcInitData): that colour, read back from the material's packet
+	if (TBaseNPC* npc = dynamic_cast<TBaseNPC*>(a)) {
+		SmsColor c;
+		if (out && max > 0 && npcBodyColor(npc, &c)) {
+			out[0] = c;
+			return 1;
+		}
+	}
+	J3DModel* model   = a && a->getMActor() ? a->getMActor()->getModel() : nullptr;
+	// Il Piantissimo (a TEMario whose TEnemyMario wears his own model): that model's colours. Shadow Mario
+	// none, as before (he is drawn as Mario)
+	if (!a)
+		if (TEMario* em = dynamic_cast<TEMario*>(hitActor(o)))
+			if (em->mEnemyMario && em->mEnemyMario->mPlayerType == TMario::PLAYER_TYPE_MONTE_MAN)
+				model = em->mEnemyMario->mSpecialModel;
+	J3DModelData* data = model ? model->getModelData() : nullptr;
+	if (!data || !out || max <= 0)
+		return 0;
+	ModelColors* mc = nullptr;
+	for (int i = 0; i < s_modelColorsCount && !mc; i++)
+		if (s_modelColors[i].data == data)
+			mc = &s_modelColors[i];
+	if (!mc) { // (once a model)
+		mc = &s_modelColors[s_modelColorsCount < 64 ? s_modelColorsCount++ : (s_modelColorsNext++ % 64)];
+		mc->data  = data;
+		mc->count = colorsOf(data, mc->colors);
+	}
+	const int n = mc->count < max ? mc->count : max;
+	for (int i = 0; i < n; i++)
+		out[i] = mc->colors[i];
+	return n;
+}
+
+// ------------------------------------------------------------------ actor->class_name
+
+// The game's class of it ("TKumokun", "THamuKuri"...: its C++ type, the compiler's name of it without
+// its length in front), or "" when it is none of the game's actors. Kept for the game's run.
+extern "C" const char* modg_actor_class_name(SmsObject o)
+{
+	THitActor* a = hitActor(o);
+	if (!a)
+		return "";
+	const char* raw = typeid(*a).name(); // (GCC: "8TKumokun"; MSVC: "class TKumokun")
+	while (*raw >= '0' && *raw <= '9')
+		raw++;
+	if (!strncmp(raw, "class ", 6))
+		raw += 6;
+	return raw;
+}
+
+// The game's class of the manager it belongs to ("TKinopioManager", "TPeachManager": the characters are all
+// one class, their managers tell them apart), "" with none.
+extern "C" const char* modg_actor_manager_class(SmsObject o)
+{
+	TLiveActor* a   = liveActor(o);
+	TLiveManager* m = a ? a->getManager() : nullptr;
+	if (!m)
+		return "";
+	const char* raw = typeid(*m).name();
+	while (*raw >= '0' && *raw <= '9')
+		raw++;
+	if (!strncmp(raw, "class ", 6))
+		raw += 6;
+	return raw;
+}
+
+extern "C" int modg_actor_set_alertness(SmsObject o, float scale)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	scale = scale < 0.1f ? 0.1f : scale > 10.0f ? 10.0f : scale;
+	TEnemyManager* em = dynamic_cast<TEnemyManager*>(a->getManager());
+	TParams* own      = em ? (TParams*)em->unk38 : nullptr;
+	TSpineEnemy* e    = dynamic_cast<TSpineEnemy*>(a);
+	TParams* saved    = e ? (TParams*)e->getSaveParam() : nullptr;
+	if (!own && !saved)
+		return 0;
+	alertParams(own, scale);
+	if (saved != own)
+		alertParams(saved, scale);
+	return 1;
+}
+
+extern "C" int modg_actor_set_still(SmsObject o, int still)
+{
+	TLiveActor* a = liveActor(o);
+	if (!a)
+		return 0;
+	Scaled* s = scaledOf(a, still != 0);
+	if (!s)
+		return 1;
+	s->still = still != 0;
+	scaledTidy(s);
+	return 1;
+}
+
+// Every live actor about to move (TLiveActor::perform, patch zzzzzzzzzzz-live-actor-still): 1 when a mod
+// holds it still (api->actor->set_still), so the game neither moves it nor runs its behaviour
+extern "C" int port_live_actor_still(TLiveActor* a)
+{
+	if (s_scaledCount <= 0 || !a)
+		return 0;
+	for (int i = 0; i < s_scaledCount; i++)
+		if (s_scaled[i].actor == a)
+			return s_scaled[i].still ? 1 : 0;
+	return 0;
 }
 
 // a mod unloading: every model its own size again (mod_runtime.cpp)
@@ -1343,6 +1985,11 @@ void PortWorldStageSetup()
 	PortModelsDressReset();
 	memset(s_scaled, 0, sizeof s_scaled);
 	s_scaledCount = 0;
+	s_alertCount  = 0; // (the stage's parameters went with it)
+	s_appearMade  = 0;
+	s_animSpeedCount = 0;
+	s_ctrlRateCount  = 0;
+	s_modelColorsCount = 0; // (the stage's models went with it)
 	PortWorldSparksReset();
 }
 

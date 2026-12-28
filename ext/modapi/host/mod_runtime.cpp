@@ -1091,6 +1091,73 @@ int apiSetModelScale(SmsObject actor, float scale)
 		m->changesWorld = true;
 	return modg_actor_set_model_scale(actor, scale);
 }
+int apiSetStill(SmsObject actor, int still)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_still(actor, still);
+}
+int apiSetModelTurn(SmsObject actor, float x, float y, float z)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_model_turn(actor, x, y, z);
+}
+SmsObject apiActorCopy(SmsObject actor, const SmsVec3* at, float yaw)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_copy(actor, at, yaw);
+}
+int apiSetAlertness(SmsObject actor, float scale)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_alertness(actor, scale);
+}
+SmsObject apiActorAppear(SmsObject actor, const SmsVec3* at)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_appear(actor, at);
+}
+int apiSetAnimSpeed(SmsObject actor, float speed)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_anim_speed(actor, speed);
+}
+int apiActorColors(SmsObject actor, SmsColor* out, int max)
+{
+	return modg_actor_colors(actor, out, max);
+}
+const char* apiActorClassName(SmsObject actor)
+{
+	return modg_actor_class_name(actor);
+}
+const char* apiActorManagerClass(SmsObject actor)
+{
+	return modg_actor_manager_class(actor);
+}
+int apiSetModelAlpha(SmsObject actor, float alpha)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_model_alpha(actor, alpha);
+}
+
+// game->language: the language the game's text is in, lower case ("en" the disc's own)
+extern "C" const char* port_language_code(void);
+const char* apiLanguage(void)
+{
+	static char code[32];
+	const char* c = port_language_code();
+	size_t i      = 0;
+	for (; c && c[i] && i < sizeof code - 1; i++)
+		code[i] = (char)(c[i] >= 'A' && c[i] <= 'Z' ? c[i] + 32 : c[i]);
+	code[i] = 0;
+	return i ? code : "en";
+}
 
 const SmsGameApi s_game = {
 	sizeof(SmsGameApi), apiState,        modg_flag_get,       modg_flag_set,         apiCoins,
@@ -1099,7 +1166,7 @@ const SmsGameApi s_game = {
 	modg_cube_count,    apiInCube,       apiObjectCount,      apiObjectInfo,         apiGround,
 	modg_object_type,   modg_object_health, apiSetHudHidden,     apiHudHidden,
 	modg_object_set_color, modg_object_set_tint, modg_particle, modg_ray, modg_splash, modg_clean_goop, modg_wall_at, apiSetViewDistance,
-	modg_out_of_walls,  modg_object_particle, modg_fludd_says,
+	modg_out_of_walls,  modg_object_particle, modg_fludd_says, apiLanguage, modg_object_set_coat,
 };
 
 int apiPlayerGet(SmsPlayer* out)
@@ -1336,7 +1403,8 @@ const SmsActorApi s_actor = {sizeof(SmsActorApi), modg_actor_velocity, modg_acto
                              modg_actor_push, modg_actor_send, modg_actor_wall_defeat, apiSetModelScale,
                              modg_actor_kind, modg_actor_owner, modg_actor_parts, modg_actor_water_meter,
                              modg_actor_set_water_meter, modg_actor_set_water_wait, modg_actor_knock,
-                             modg_actor_set_position, modg_actor_set_yaw, modg_actor_gravity, modg_actor_effect};
+                             modg_actor_set_position, modg_actor_set_yaw, modg_actor_gravity, modg_actor_effect,
+                             apiSetStill, apiSetModelTurn, apiSetModelAlpha, apiActorCopy, apiSetAlertness, apiActorAppear, apiSetAnimSpeed, apiActorColors, apiActorClassName, apiActorManagerClass};
 
 const SmsModelApi s_models = {sizeof(SmsModelApi), modg_models_create, modg_models_destroy, modg_models_draw,
                               modg_models_draw_triangles, modg_models_frame, modg_models_hide_fludd,

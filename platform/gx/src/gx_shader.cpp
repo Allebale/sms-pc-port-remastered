@@ -369,7 +369,7 @@ static std::string genFS(const ShaderKey& k) {
         if (k.order[st] & kOrderGoop) goopStage = int(st);
     if (goopStage >= 0) s.insert(s.find("out vec4 o_color;"), "uniform sampler2D u_goop;\nuniform float u_goopref;\n");
     const bool objTint = (k.order[0] & kOrderTint) != 0;
-    if (objTint) s.insert(s.find("out vec4 o_color;"), "uniform vec4 u_objtint;\n");
+    if (objTint) s.insert(s.find("out vec4 o_color;"), "uniform vec4 u_objtint;\nuniform float u_objcover;\n");
     s += "void main() {\n"
          "  ivec4 cprev = u_tevreg[0], creg0 = u_tevreg[1], creg1 = u_tevreg[2], creg2 = u_tevreg[3];\n"
          "  ivec4 ras0 = texi(v_c0), ras1 = texi(v_c1);\n"
@@ -557,6 +557,8 @@ static std::string genFS(const ShaderKey& k) {
              "    vec3 oc = vec3(outc.rgb) / 255.0;\n"
              "    float ol = dot(oc, vec3(0.299, 0.587, 0.114));\n"
              "    vec3 tc = ol < 0.5 ? u_objtint.rgb * (2.0 * ol) : mix(u_objtint.rgb, vec3(1.0), 2.0 * ol - 1.0);\n"
+             // a coat: the colour over light parts too (darker in its shading), its brightest highlights kept a little
+             "    if (u_objcover > 0.5) tc = u_objtint.rgb * clamp(ol * 1.45, 0.12, 1.0) + vec3(max(0.0, ol - 0.88) * 1.6);\n"
              "    outc.rgb = ivec3(round(mix(oc, tc, u_objtint.a) * 255.0));\n"
              "  }\n";
     }
@@ -669,6 +671,7 @@ static void setupProgram(GLuint p, ShaderProgram& sp, bool aside = false) {
     sp.uLineWidth = glGetUniformLocation(p, "u_linewidth");
     sp.uGoopRef = glGetUniformLocation(p, "u_goopref");
     sp.uObjTint = glGetUniformLocation(p, "u_objtint");
+    sp.uObjCover = glGetUniformLocation(p, "u_objcover");
     loc = glGetUniformLocation(p, "u_goop");
     if (loc >= 0) glUniform1i(loc, kGoopUnit);
     sp.uDstAlpha = -1;
