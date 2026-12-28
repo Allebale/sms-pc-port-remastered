@@ -18,6 +18,9 @@
 #include <Enemy/Telesa.hpp>
 #include <Enemy/Conductor.hpp>
 #include <Enemy/EnemyManager.hpp>
+#include <JSystem/ResTIMG.hpp>
+#include <JSystem/J3D/J3DGraphBase/J3DTexture.hpp>
+#include <vector>
 #include <Enemy/Gesso.hpp>
 #include <Enemy/Igaiga.hpp>
 #include <Enemy/HauntLeg.hpp>
@@ -1656,6 +1659,120 @@ extern "C" int modg_actor_set_anim_speed(SmsObject o, float speed)
 	return 1;
 }
 
+// ------------------------------------------------------------------ actor->colors
+
+namespace gx {
+void decodeTexture(const uint8_t* src, uint32_t fmt, uint32_t w, uint32_t h, const uint8_t* tlut, uint32_t tlutFmt,
+                   uint8_t* out); // platform/gx/src/gx_texture.cpp
+}
+
+namespace {
+struct ModelColors {
+	const J3DModelData* data;
+	int count;
+	SmsColor colors[4];
+};
+ModelColors s_modelColors[64];
+int s_modelColorsCount, s_modelColorsNext;
+
+// a model's main colours: its textures' texels (seen ones), grouped into four by k-means, the biggest
+// group first
+int colorsOf(J3DModelData* data, SmsColor* out)
+{
+	J3DTexture* tex = data ? data->getTexture() : nullptr;
+	if (!tex || !tex->getNum())
+		return 0;
+	std::vector<float> px; // r, g, b, weight
+	std::vector<uint8_t> rgba;
+	for (u16 i = 0; i < tex->getNum() && i < 16; i++) {
+		ResTIMG* img = tex->getResTIMG(i);
+		if (!img || img->width == 0 || img->height == 0 || img->width > 1024 || img->height > 1024)
+			continue;
+		const uint8_t* src  = (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->imageDataOffset);
+		const uint8_t* tlut = img->isIndexTexture ? (const uint8_t*)(uintptr_t)(u32)((uintptr_t)img + img->paletteOffset) : nullptr;
+		rgba.assign((size_t)img->width * img->height * 4, 0);
+		gx::decodeTexture(src, img->format, img->width, img->height, tlut, img->colorFormat, rgba.data());
+		const int n    = img->width * img->height;
+		const int step = n > 4096 ? n / 4096 : 1; // (4096 a texture at most)
+		const float w  = (float)n / (float)((n + step - 1) / step); // each sample stands for that many texels
+		for (int k = 0; k < n; k += step) {
+			const uint8_t* p = &rgba[(size_t)k * 4];
+			if (p[3] < 128)
+				continue; // (not seen)
+			px.push_back(p[0]), px.push_back(p[1]), px.push_back(p[2]), px.push_back(w);
+		}
+	}
+	const int m = (int)px.size() / 4;
+	if (m == 0)
+		return 0;
+	float c[4][3];
+	for (int g = 0; g < 4; g++) { // started spread over the samples
+		const int k = (int)((long long)m * (2 * g + 1) / 8);
+		for (int q = 0; q < 3; q++)
+			c[g][q] = px[(size_t)k * 4 + q];
+	}
+	float sum[4][3], wt[4];
+	for (int it = 0; it < 8; it++) {
+		memset(sum, 0, sizeof sum), memset(wt, 0, sizeof wt);
+		for (int k = 0; k < m; k++) {
+			const float* p = &px[(size_t)k * 4];
+			int best = 0;
+			float bd = 1e30f;
+			for (int g = 0; g < 4; g++) {
+				const float dr = p[0] - c[g][0], dg = p[1] - c[g][1], db = p[2] - c[g][2], d = dr * dr + dg * dg + db * db;
+				if (d < bd)
+					bd = d, best = g;
+			}
+			for (int q = 0; q < 3; q++)
+				sum[best][q] += p[q] * p[3];
+			wt[best] += p[3];
+		}
+		for (int g = 0; g < 4; g++)
+			if (wt[g] > 0)
+				for (int q = 0; q < 3; q++)
+					c[g][q] = sum[g][q] / wt[g];
+	}
+	int order[4] = {0, 1, 2, 3}, n = 0;
+	for (int a = 0; a < 4; a++)
+		for (int b = a + 1; b < 4; b++)
+			if (wt[order[b]] > wt[order[a]]) {
+				const int t = order[a];
+				order[a] = order[b], order[b] = t;
+			}
+	for (int a = 0; a < 4; a++)
+		if (wt[order[a]] > 0) {
+			const float* q = c[order[a]];
+			out[n++] = ((SmsColor)(q[0] + 0.5f) << 24) | ((SmsColor)(q[1] + 0.5f) << 16) | ((SmsColor)(q[2] + 0.5f) << 8) |
+			           (SmsColor)(255.0f * wt[order[a]] / (wt[0] + wt[1] + wt[2] + wt[3]) + 0.5f);
+		}
+	return n;
+}
+} // namespace
+
+// Its model's main colours, the most of it first (each one's alpha: how much of it, out of 255); the
+// number written, up to `max` (4 at most), 0 with no textures to go by
+extern "C" int modg_actor_colors(SmsObject o, SmsColor* out, int max)
+{
+	TLiveActor* a     = liveActor(o);
+	J3DModel* model   = a && a->getMActor() ? a->getMActor()->getModel() : nullptr;
+	J3DModelData* data = model ? model->getModelData() : nullptr;
+	if (!data || !out || max <= 0)
+		return 0;
+	ModelColors* mc = nullptr;
+	for (int i = 0; i < s_modelColorsCount && !mc; i++)
+		if (s_modelColors[i].data == data)
+			mc = &s_modelColors[i];
+	if (!mc) { // (once a model)
+		mc = &s_modelColors[s_modelColorsCount < 64 ? s_modelColorsCount++ : (s_modelColorsNext++ % 64)];
+		mc->data  = data;
+		mc->count = colorsOf(data, mc->colors);
+	}
+	const int n = mc->count < max ? mc->count : max;
+	for (int i = 0; i < n; i++)
+		out[i] = mc->colors[i];
+	return n;
+}
+
 extern "C" int modg_actor_set_alertness(SmsObject o, float scale)
 {
 	TLiveActor* a = liveActor(o);
@@ -1717,6 +1834,7 @@ void PortWorldStageSetup()
 	s_alertCount  = 0; // (the stage's parameters went with it)
 	s_appearMade  = 0;
 	s_animSpeedCount = 0;
+	s_modelColorsCount = 0; // (the stage's models went with it)
 	PortWorldSparksReset();
 }
 
