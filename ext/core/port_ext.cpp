@@ -611,6 +611,7 @@ extern "C" int port_ext_draw_stage(void* director, void* graphics)
 
 extern "C" void GXPC_SetObjectTint(uint32_t rgba) __attribute__((weak));
 extern "C" void GXPC_SetObjectAlpha(float alpha) __attribute__((weak));
+extern "C" void GXPC_SetObjectTintCover(int cover) __attribute__((weak));
 
 namespace {
 // a fixed table (no allocation here): more tinted models than this are left untinted
@@ -620,6 +621,7 @@ struct ModelTint {
 	const char *begin, *end; // its shape packets
 	unsigned rgba;
 	float alpha; // drawn see-through (1 not)
+	int cover;   // the tint a coat: over its light parts too
 };
 ModelTint s_tints[kMaxTints];
 int s_tintCount;
@@ -639,6 +641,7 @@ static ModelTint* tintOf(const void* model, const void* packets, unsigned bytes,
 	t.end        = t.begin + bytes;
 	t.rgba       = 0;
 	t.alpha      = 1.0f;
+	t.cover      = 0;
 	return &t;
 }
 // nothing asked of it any more: gone from the table
@@ -648,13 +651,19 @@ static void tintTidy(ModelTint* t)
 		*t = s_tints[--s_tintCount];
 }
 
-extern "C" void port_ext_set_model_tint(const void* model, const void* packets, unsigned bytes, unsigned rgba)
+extern "C" void port_ext_set_model_tint_cover(const void* model, const void* packets, unsigned bytes, unsigned rgba, int cover)
 {
 	ModelTint* t = tintOf(model, packets, bytes, (rgba & 0xFF) != 0);
 	if (!t)
 		return;
-	t->rgba = (rgba & 0xFF) ? rgba : 0;
+	t->rgba  = (rgba & 0xFF) ? rgba : 0;
+	t->cover = cover;
 	tintTidy(t);
+}
+
+extern "C" void port_ext_set_model_tint(const void* model, const void* packets, unsigned bytes, unsigned rgba)
+{
+	port_ext_set_model_tint_cover(model, packets, bytes, rgba, 0);
 }
 
 // one model drawn see-through (alpha 1 as it was), with its tint if it has one
@@ -676,6 +685,8 @@ extern "C" int port_ext_shape_tint_begin(const void* packet)
 	const char* p = (const char*)packet;
 	for (int i = 0; i < s_tintCount; i++) {
 		if (p >= s_tints[i].begin && p < s_tints[i].end) {
+			if (GXPC_SetObjectTintCover)
+				GXPC_SetObjectTintCover(s_tints[i].cover);
 			GXPC_SetObjectTint(s_tints[i].rgba);
 			if (GXPC_SetObjectAlpha)
 				GXPC_SetObjectAlpha(s_tints[i].alpha);
@@ -689,6 +700,8 @@ extern "C" void port_ext_shape_tint_end(void)
 {
 	if (GXPC_SetObjectTint)
 		GXPC_SetObjectTint(0);
+	if (GXPC_SetObjectTintCover)
+		GXPC_SetObjectTintCover(0);
 	if (GXPC_SetObjectAlpha)
 		GXPC_SetObjectAlpha(1.0f);
 }

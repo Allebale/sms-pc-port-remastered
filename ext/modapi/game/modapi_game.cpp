@@ -1604,12 +1604,12 @@ extern "C" int modg_object_set_color(SmsObject o, int which, SmsColor c)
 
 // One object drawn in a colour of its own (game->object_set_tint): its
 // J3DModel's shape packets, which its model data shares with no one.
-static int tintModel(J3DModel* model, SmsColor c)
+static int tintModel(J3DModel* model, SmsColor c, int cover = 0)
 {
 	if (!model || !model->getModelData() || !model->getShapePacketArray())
 		return 0;
-	port_ext_set_model_tint(model, model->getShapePacketArray(),
-	                        (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket)), c);
+	port_ext_set_model_tint_cover(model, model->getShapePacketArray(),
+	                              (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket)), c, cover);
 	return 1;
 }
 
@@ -1641,26 +1641,33 @@ static void applyPendingTints()
 
 static void clearPendingTints() { s_pendingTintCount = 0; }
 
-extern "C" int modg_object_set_tint(SmsObject o, SmsColor c)
+static int setTint(SmsObject o, SmsColor c, int cover)
 {
 	JDrama::TNameRef* r = o ? ref(o) : 0;
 	// Mario (or another TMario: Shadow Mario, Il Piantissimo): his body's model and his hands' (each kept
 	// tinted, the ones not in his hands now too)
 	if (TMario* m = r ? dynamic_cast<TMario*>(r) : 0) {
-		int done = m->mModel ? tintModel(m->mModel->getModel(), c) : 0;
+		int done = m->mModel ? tintModel(m->mModel->getModel(), c, cover) : 0;
 		for (int i = 0; i < 2; i++)
 			for (int j = 0; j < 2; j++)
 				if (m->mHandModels[i][j])
-					tintModel(m->mHandModels[i][j], c);
+					tintModel(m->mHandModels[i][j], c, cover);
 		if (m->mRHand4ndModel)
-			tintModel(m->mRHand4ndModel, c);
+			tintModel(m->mRHand4ndModel, c, cover);
+		if (TMarioCap* cap = m->mCap) { // his head's models: the cap, his hair (on and off)
+			if (cap->unkC)
+				tintModel(cap->unkC, c, cover);
+			for (int i = 0; i < 4; i++)
+				if (cap->unk10[i] && cap->unk10[i] != cap->unkC)
+					tintModel(cap->unk10[i], c, cover);
+		}
 		return done;
 	}
 	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
 	if (!a)
 		return 0;
 	if (a->getMActor())
-		return tintModel(a->getMActor()->getModel(), c);
+		return tintModel(a->getMActor()->getModel(), c, cover);
 	for (int i = 0; i < s_pendingTintCount; i++)
 		if (s_pendingTints[i].actor == a) {
 			s_pendingTints[i].color = c; // 0 too: it then takes none
@@ -1673,6 +1680,11 @@ extern "C" int modg_object_set_tint(SmsObject o, SmsColor c)
 	s_pendingTintCount++;
 	return 1;
 }
+
+extern "C" int modg_object_set_tint(SmsObject o, SmsColor c) { return setTint(o, c, 0); }
+
+// A coat (game->object_set_coat): the tint over its light parts too
+extern "C" int modg_object_set_coat(SmsObject o, SmsColor c) { return setTint(o, c, 1); }
 
 // One actor's model drawn see-through (actor->set_model_alpha), with its tint if it has one: like the tint,
 // on its J3DModel's shape packets, kept till set back to 1 or the stage changes

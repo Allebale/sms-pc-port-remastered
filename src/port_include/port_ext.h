@@ -540,6 +540,8 @@ extern int port_ext_stage_change_by;
 // 0xRRGGBBAA, the alpha how strongly; 0 takes it off. The stage's change
 // forgets them all (port_ext_clear_model_tints): models go with the stage.
 void port_ext_set_model_tint(const void* model, const void* packets, unsigned bytes, unsigned rgba);
+// the same as a coat (cover 1): over the model's light parts too (game->object_set_coat)
+void port_ext_set_model_tint_cover(const void* model, const void* packets, unsigned bytes, unsigned rgba, int cover);
 void port_ext_set_model_alpha(const void* model, const void* packets, unsigned bytes, float alpha);
 void port_ext_clear_model_tints(void);
 // J3DShapePacket::draw around its shape's draw: begin returns 1 when the
