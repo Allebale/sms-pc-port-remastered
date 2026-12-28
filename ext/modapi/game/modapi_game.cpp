@@ -32,6 +32,7 @@
 #include <NPC/NpcBase.hpp>
 #include <Enemy/Enemy.hpp>
 #include <Player/Mario.hpp>
+#include <M3DUtil/M3UModelMario.hpp>
 #include <Player/MarioCap.hpp>
 #include <Player/WaterGun.hpp>
 #include <Player/Yoshi.hpp>
@@ -1643,6 +1644,18 @@ static void clearPendingTints() { s_pendingTintCount = 0; }
 extern "C" int modg_object_set_tint(SmsObject o, SmsColor c)
 {
 	JDrama::TNameRef* r = o ? ref(o) : 0;
+	// Mario (or another TMario: Shadow Mario, Il Piantissimo): his body's model and his hands' (each kept
+	// tinted, the ones not in his hands now too)
+	if (TMario* m = r ? dynamic_cast<TMario*>(r) : 0) {
+		int done = m->mModel ? tintModel(m->mModel->getModel(), c) : 0;
+		for (int i = 0; i < 2; i++)
+			for (int j = 0; j < 2; j++)
+				if (m->mHandModels[i][j])
+					tintModel(m->mHandModels[i][j], c);
+		if (m->mRHand4ndModel)
+			tintModel(m->mRHand4ndModel, c);
+		return done;
+	}
 	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
 	if (!a)
 		return 0;
