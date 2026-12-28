@@ -21,6 +21,7 @@
 #include <JSystem/ResTIMG.hpp>
 #include <JSystem/J3D/J3DGraphBase/J3DTexture.hpp>
 #include <vector>
+#include <typeinfo>
 #include <Enemy/Gesso.hpp>
 #include <Enemy/Igaiga.hpp>
 #include <Enemy/HauntLeg.hpp>
@@ -1807,6 +1808,23 @@ extern "C" int modg_actor_colors(SmsObject o, SmsColor* out, int max)
 	for (int i = 0; i < n; i++)
 		out[i] = mc->colors[i];
 	return n;
+}
+
+// ------------------------------------------------------------------ actor->class_name
+
+// The game's class of it ("TKumokun", "THamuKuri"...: its C++ type, the compiler's name of it without
+// its length in front), or "" when it is none of the game's actors. Kept for the game's run.
+extern "C" const char* modg_actor_class_name(SmsObject o)
+{
+	THitActor* a = hitActor(o);
+	if (!a)
+		return "";
+	const char* raw = typeid(*a).name(); // (GCC: "8TKumokun"; MSVC: "class TKumokun")
+	while (*raw >= '0' && *raw <= '9')
+		raw++;
+	if (!strncmp(raw, "class ", 6))
+		raw += 6;
+	return raw;
 }
 
 extern "C" int modg_actor_set_alertness(SmsObject o, float scale)
