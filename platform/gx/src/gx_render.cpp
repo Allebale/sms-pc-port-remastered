@@ -3211,6 +3211,8 @@ void executeCopy(uint32_t ctrl) {
 // GXPC_SetObjectTint: the colour of the draws now, 0 none. A batch keeps one.
 static uint32_t s_objectTint = 0;
 uint32_t objectTintNow() { return s_objectTint; }
+int s_objectCover = 0; // (GXPC_SetObjectTintCover)
+int objectTintCoverNow() { return s_objectCover; }
 
 }  // namespace gx
 
@@ -3589,13 +3591,11 @@ void GXPC_SetObjectAlpha(float alpha) {
 }
 
 // GXPC_SetObjectTintCover: the tint now a coat (over light parts too), 0 as ever
-static int s_objectCover = 0;
-int objectTintCoverNow() { return s_objectCover; }
 void GXPC_SetObjectTintCover(int cover) {
     cover = cover ? 1 : 0;
-    if (cover == s_objectCover) return;
+    if (cover == gx::s_objectCover) return;
     flushBatch();
-    s_objectCover = cover;
+    gx::s_objectCover = cover;
 }
 
 void GXPC_SetObjectTint(uint32_t rgba) {
