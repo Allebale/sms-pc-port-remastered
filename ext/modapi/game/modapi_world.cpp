@@ -21,7 +21,6 @@
 #include <JSystem/ResTIMG.hpp>
 #include <JSystem/J3D/J3DGraphBase/J3DTexture.hpp>
 #include <vector>
-#include <cctype>
 #include <typeinfo>
 #include <Enemy/Gesso.hpp>
 #include <Enemy/Igaiga.hpp>
@@ -1807,29 +1806,11 @@ int colorsOf(J3DModelData* data, SmsColor* out)
 		sat /= texCount;
 		const bool grey = sat < 0.18f && tinted;
 		const float each = weight / texCount;
-		// its eyes' material (named so: "eye", "me"): the colour round them (its skin: not the eyes' white or
-		// black) counts most, the face's colour being the one it is seen as
-		const char* mname = data->getMaterialName() ? data->getMaterialName()->getName(mi) : nullptr;
-		bool eyes = false;
-		if (mname) {
-			char low[64];
-			size_t n = 0;
-			for (; mname[n] && n < sizeof low - 1; n++)
-				low[n] = (char)tolower((unsigned char)mname[n]);
-			low[n] = 0;
-			eyes = strstr(low, "eye") || strstr(low, "_me") || !strncmp(low, "me_", 3) || strstr(low, "medama");
-		}
 		for (int k = 0; k < texCount; k++) {
 			float r = (*t)[k * 3], g = (*t)[k * 3 + 1], b = (*t)[k * 3 + 2];
 			if (grey)
 				r = r * tint[0] / 255.0f, g = g * tint[1] / 255.0f, b = b * tint[2] / 255.0f;
-			float w = each;
-			if (eyes) {
-				const float hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b);
-				const bool whiteOrBlack = hi < 40 || (lo > 200) || (hi > 180 && satOf(r, g, b) < 0.12f);
-				w = whiteOrBlack ? each * 0.2f : each * 6.0f + weight * 2.0f / texCount;
-			}
-			px.push_back(r), px.push_back(g), px.push_back(b), px.push_back(w);
+			px.push_back(r), px.push_back(g), px.push_back(b), px.push_back(each);
 		}
 	}
 	const int m = (int)px.size() / 4;
