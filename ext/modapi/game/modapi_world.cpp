@@ -1634,6 +1634,42 @@ extern "C" float port_mactor_anim_speed(const MActor* model)
 	return 1.0f;
 }
 
+// MActor::frameUpdate's frame controls run faster: each one's own rate (the game's) and the one it was
+// left at; the rate to run at now. A rate not the one left is the game's own, new (it set one).
+namespace {
+struct CtrlRate {
+	const void* ctrl;
+	float own, left;
+};
+CtrlRate s_ctrlRates[512];
+int s_ctrlRateCount;
+} // namespace
+extern "C" float port_anim_rate(const void* ctrl, float now, float speed)
+{
+	int at = -1;
+	for (int i = 0; i < s_ctrlRateCount; i++)
+		if (s_ctrlRates[i].ctrl == ctrl) {
+			at = i;
+			break;
+		}
+	if (speed == 1.0f) { // as it was: its own rate back (when it is still the one left), forgotten
+		if (at < 0)
+			return now;
+		const float back = now == s_ctrlRates[at].left ? s_ctrlRates[at].own : now;
+		s_ctrlRates[at] = s_ctrlRates[--s_ctrlRateCount];
+		return back;
+	}
+	if (at < 0) {
+		if (s_ctrlRateCount >= 512)
+			return now; // (no room: at its own rate)
+		at = s_ctrlRateCount++;
+		s_ctrlRates[at].ctrl = ctrl, s_ctrlRates[at].own = now, s_ctrlRates[at].left = now * speed;
+	} else if (now != s_ctrlRates[at].left)
+		s_ctrlRates[at].own = now; // the game set a new rate of its own
+	s_ctrlRates[at].left = s_ctrlRates[at].own * speed;
+	return s_ctrlRates[at].left;
+}
+
 extern "C" int modg_actor_set_anim_speed(SmsObject o, float speed)
 {
 	TLiveActor* a = liveActor(o);
@@ -1834,6 +1870,7 @@ void PortWorldStageSetup()
 	s_alertCount  = 0; // (the stage's parameters went with it)
 	s_appearMade  = 0;
 	s_animSpeedCount = 0;
+	s_ctrlRateCount  = 0;
 	s_modelColorsCount = 0; // (the stage's models went with it)
 	PortWorldSparksReset();
 }
