@@ -31,6 +31,7 @@
 #include <Enemy/TamaNoko.hpp>
 #include <Enemy/NameKuri.hpp>
 #include <Enemy/Emario.hpp>
+#include <Enemy/EnemyMario.hpp>
 #include <Enemy/HanaSamboObj.hpp>
 #include <JSystem/JKernel/JKRHeap.hpp>
 #include <MSound/MSound.hpp>
@@ -1784,6 +1785,53 @@ int colorsOf(J3DModelData* data, SmsColor* out)
 		}
 	return n;
 }
+// the tint a character's first colour change put on its body's material (SMS_InitChangeNpcColor), from
+// the packet's user data: a material colour (0), or a TEV colour (1, 9: alone or with a konst colour),
+// brought up to full brightness
+bool npcBodyColor(TBaseNPC* npc, SmsColor* out)
+{
+	const u32 idx = npc->getActorType() - 0x4000001;
+	if (idx > 28)
+		return false;
+	const TNpcInitInfo* info = SMSGetNpcInitData(idx);
+	const TColorChangeInfo* body = info ? info->unk34[0][0] : nullptr;
+	J3DModel* model = npc->getMActor() ? npc->getMActor()->getModel() : nullptr;
+	if (!body || !body->unk4 || !model)
+		return false;
+	J3DModelData* data = model->getModelData();
+	const int mat = data->getMaterialName() ? data->getMaterialName()->getIndex(body->unk4) : -1;
+	if (mat < 0 || mat >= data->getMaterialNum())
+		return false;
+	J3DMaterial* m = data->getMaterialNodePointer((u16)mat);
+	if (!m || !m->getShape())
+		return false;
+	J3DShapePacket* pk = model->getShapePacket(m->getShape()->getIndex());
+	const void* ud = pk ? (const void*)pk->getUserArea() : nullptr;
+	if (!ud)
+		return false;
+	struct One {
+		u32 kind;
+		u32 reg;
+		const void* color;
+	};
+	const One* one = (const One*)ud;
+	float r, g, b;
+	if (one->kind == 0 && one->color) {
+		const GXColor* c = (const GXColor*)one->color;
+		r = c->r, g = c->g, b = c->b;
+	} else if ((one->kind == 1 || one->kind == 9) && one->color) {
+		const GXColorS10* c = (const GXColorS10*)one->color;
+		r = c->r, g = c->g, b = c->b;
+	} else
+		return false;
+	r = r < 0 ? 0 : r, g = g < 0 ? 0 : g, b = b < 0 ? 0 : b;
+	const float hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+	if (hi < 1.0f)
+		return false;
+	const float k = 255.0f / hi;
+	*out = ((SmsColor)(r * k) << 24) | ((SmsColor)(g * k) << 16) | ((SmsColor)(b * k) << 8) | 255u;
+	return true;
+}
 } // namespace
 
 // Its model's main colours, the most of it first (each one's alpha: how much of it, out of 255); the
@@ -1805,7 +1853,22 @@ extern "C" int modg_actor_colors(SmsObject o, SmsColor* out, int max)
 			return 1;
 		}
 	}
+	// a character (TBaseNPC): tinted when it is made, its body (a Pianta's, a Noki's) one of its kind's
+	// colours (its first colour change, NpcInitData): that colour, read back from the material's packet
+	if (TBaseNPC* npc = dynamic_cast<TBaseNPC*>(a)) {
+		SmsColor c;
+		if (out && max > 0 && npcBodyColor(npc, &c)) {
+			out[0] = c;
+			return 1;
+		}
+	}
 	J3DModel* model   = a && a->getMActor() ? a->getMActor()->getModel() : nullptr;
+	// Il Piantissimo (a TEMario whose TEnemyMario wears his own model): that model's colours. Shadow Mario
+	// none, as before (he is drawn as Mario)
+	if (!a)
+		if (TEMario* em = dynamic_cast<TEMario*>(hitActor(o)))
+			if (em->mEnemyMario && em->mEnemyMario->mPlayerType == TMario::PLAYER_TYPE_MONTE_MAN)
+				model = em->mEnemyMario->mSpecialModel;
 	J3DModelData* data = model ? model->getModelData() : nullptr;
 	if (!data || !out || max <= 0)
 		return 0;
