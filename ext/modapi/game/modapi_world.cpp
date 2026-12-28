@@ -1791,6 +1791,20 @@ int colorsOf(J3DModelData* data, SmsColor* out)
 extern "C" int modg_actor_colors(SmsObject o, SmsColor* out, int max)
 {
 	TLiveActor* a     = liveActor(o);
+	// a Gooble (TNameKuri): each one is tinted a colour of its own (its TEV colour, nameKuriTevColorData),
+	// not its picture's: that colour, brought up to full brightness, all of it
+	if (TNameKuri* nk = dynamic_cast<TNameKuri*>(a)) {
+		if (!out || max <= 0)
+			return 0;
+		float r = nk->unk1C4.r, g = nk->unk1C4.g, b = nk->unk1C4.b;
+		r = r < 0 ? 0 : r, g = g < 0 ? 0 : g, b = b < 0 ? 0 : b;
+		const float hi = r > g ? (r > b ? r : b) : (g > b ? g : b);
+		if (hi > 1.0f) {
+			const float k = 255.0f / hi;
+			out[0] = ((SmsColor)(r * k) << 24) | ((SmsColor)(g * k) << 16) | ((SmsColor)(b * k) << 8) | 255u;
+			return 1;
+		}
+	}
 	J3DModel* model   = a && a->getMActor() ? a->getMActor()->getModel() : nullptr;
 	J3DModelData* data = model ? model->getModelData() : nullptr;
 	if (!data || !out || max <= 0)
