@@ -18,6 +18,7 @@
 #include <GC2D/ExPane.hpp>
 #include <GC2D/GCConsole2.hpp>
 #include <JSystem/J2D/J2DPane.hpp>
+#include <JSystem/J3D/J3DGraphBase/J3DSys.hpp>
 #include <JSystem/J2D/J2DPicture.hpp>
 #include <JSystem/J2D/J2DScreen.hpp>
 #include <JSystem/JKernel/JKRHeap.hpp>
@@ -329,3 +330,9 @@ extern "C" void port_hud_draw(void* console, int afterDraw)
 // single byte from 0x80 up would be taken as the first half of one.
 extern JUTResFont* gpSystemFont;
 extern "C" int port_font_two_byte(void) { return gpSystemFont && gpSystemFont->isLeadByte(0x90); }
+
+// The view matrix the game's models are drawn with now (port_ext.h; actor->set_cut)
+extern "C" void port_view_matrix(float out[12])
+{
+	MTXCopy(j3dSys.getViewMtx(), (MtxPtr)out);
+}

@@ -371,6 +371,24 @@ int main(int argc, char** argv) {
     expectPixel("vertex colour quad", 30, 30, 255, 0, 0);
     expectPixel("outside the quad", 70, 70, 32, 48, 64);
 
+    // 1b. one object cut by a plane (GXPC_SetObjectCut): what is right of x = 330, moved 100 down; the back of
+    // a face, which the game leaves out, in the inside's colour
+    {
+        const float plane[4] = {1, 0, 0, -330}, move[12] = {1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1, 0};
+        GXSetCullMode(GX_CULL_BACK);
+        GXPC_SetObjectCut(plane, move, 0xC02040FF);
+        colorQuad(310, 10, 350, 50, 0, 255, 0, 255);
+        colorQuad(400, 10, 360, 50, 0, 255, 0, 255);  // wound the other way
+        GXPC_SetObjectCut(nullptr, nullptr, 0);
+        colorQuad(400, 210, 360, 250, 0, 255, 0, 255);
+        GXSetCullMode(GX_CULL_NONE);
+        expectPixel("cut object, its half moved", 340, 130, 0, 255, 0);
+        expectPixel("cut object, nothing where it was", 340, 30, 32, 48, 64);
+        expectPixel("cut object, the other half left out", 320, 130, 32, 48, 64);
+        expectPixel("cut object, its inside", 380, 130, 192, 32, 64, 5);
+        expectPixel("whole again, its backs left out", 380, 230, 32, 48, 64);
+    }
+
     // 2. textured quad with a two-stage TEV (texture*ras, then *konst)
     {
         u8 img[8 * 8 * 4];

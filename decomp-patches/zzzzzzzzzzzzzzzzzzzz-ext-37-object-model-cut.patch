@@ -1,0 +1,16 @@
+Reason: extensions may draw one J3DModel cut in two by a plane, each half moved (port_ext_set_model_cut; the native mod API's actor->set_cut): its shapes are drawn once more for the other half
+--- a/libs/JSystem/src/J3D/J3DGraphBase/J3DPacket.cpp
++++ b/libs/JSystem/src/J3D/J3DGraphBase/J3DPacket.cpp
+@@ -191,8 +191,11 @@
+ #endif
+ 		mpShape->draw();
+ #ifdef TARGET_PC
+-		if (sms_tinted)
++		if (sms_tinted) {
++			while (port_ext_shape_again())
++				mpShape->draw();
+ 			port_ext_shape_tint_end();
++		}
+ #endif
+ 
+ 		if (mpCallBack != nullptr)

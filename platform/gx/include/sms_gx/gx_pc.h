@@ -385,6 +385,10 @@ void GXPC_SetObjectTint(uint32_t rgba);
 // One object drawn see-through (alpha 1: as it is), mixed over what is behind it by alpha, not writing
 // depth (the mod API's actor->set_model_alpha). Set round its draws like the tint.
 void GXPC_SetObjectAlpha(float alpha);
+// The draws that follow cut by a plane (the mod API's actor->set_cut): only what is on its front side is drawn,
+// moved by `move`, and where the inside shows (the back of faces the game leaves out) `inside` (0xRRGGBBAA).
+// Both in view space: `plane` its normal and distance, `move` three rows of four. NULL `plane`: whole again.
+void GXPC_SetObjectCut(const float plane[4], const float move[12], uint32_t inside);
 
 /* Statistics for the current frame (reset by GXCopyDisp). */
 typedef struct GXPCStats {

@@ -72,6 +72,8 @@ bool earlyZWritesRejected() {
 static const uint32_t kOrderGoop = 0x80000000u;
 // ShaderKey.order[0]'s bit for a draw in one object's colour (GXPC_SetObjectTint).
 static const uint32_t kOrderTint = 0x40000000u;
+// and for one cut by a plane (GXPC_SetObjectCut).
+static const uint32_t kOrderCut = 0x20000000u;
 static int s_goopMap = -1;  // the map of the last key built, -1 none
 int goopMapNow() { return s_goopMap; }
 
@@ -120,8 +122,9 @@ static void buildKey(ShaderKey& k) {
     // One object in a colour of its own (GXPC_SetObjectTint): its programs
     // tint their result. Old keys never have the bit either.
     if (objectTintNow()) k.order[0] |= kOrderTint;
+    if (objectCutNow()) k.order[0] |= kOrderCut;
     k.alphaFunc = (g.bp[BP_ALPHACOMPARE] >> 16) & 0xFF;
-    k.earlyZ = earlyZWritesRejected() && shaderHasEarlyFragmentTests();
+    k.earlyZ = earlyZWritesRejected() && shaderHasEarlyFragmentTests() && !objectCutNow();
     k.fogType = (g.bp[BP_FOG3] >> 21) & 7;
 }
 
@@ -189,6 +192,8 @@ static void emitLight(std::string& s, uint32_t ctrl, const char* comp, const cha
 static std::string genVS(const ShaderKey& k) {
     std::string s = kVsHeader;
     char buf[1024];
+    const bool cut = (k.order[0] & kOrderCut) != 0;
+    if (cut) s += "uniform vec4 u_cut[4];\nout float v_cut;\n";
     s += "void main() {\n"
          "  int pm = int(a_mtx.x & 255u);\n"
          "  vec4 p = vec4(a_pos, 1.0);\n"
@@ -196,7 +201,12 @@ static std::string genVS(const ShaderKey& k) {
          "  int nm = 256 + pm * 3;\n"
          "  vec3 N = vec3(dot(R3(nm), a_nrm), dot(R3(nm + 3), a_nrm), dot(R3(nm + 6), a_nrm));\n"
          "  N = dot(N, N) > 0.0 ? normalize(N) : vec3(0.0, 0.0, 1.0);\n"
-         "  vec4 clip;\n"
+         ;
+    if (cut)  // the side of the plane, then the half moved
+        s += "  v_cut = dot(u_cut[0], vec4(vpos, 1.0));\n"
+             "  vpos = vec3(dot(u_cut[1], vec4(vpos, 1.0)), dot(u_cut[2], vec4(vpos, 1.0)), dot(u_cut[3], vec4(vpos, 1.0)));\n"
+             "  N = vec3(dot(u_cut[1].xyz, N), dot(u_cut[2].xyz, N), dot(u_cut[3].xyz, N));\n";
+    s += "  vec4 clip;\n"
          "  if (u_proj[1].z == 0.0) {\n"
          "    clip = vec4(u_proj[0].x * vpos.x + u_proj[0].y * vpos.z, u_proj[0].z * vpos.y + u_proj[0].w * vpos.z,\n"
          "                u_proj[1].x * vpos.z + u_proj[1].y, -vpos.z);\n"
@@ -369,6 +379,8 @@ static std::string genFS(const ShaderKey& k) {
         if (k.order[st] & kOrderGoop) goopStage = int(st);
     if (goopStage >= 0) s.insert(s.find("out vec4 o_color;"), "uniform sampler2D u_goop;\nuniform float u_goopref;\n");
     const bool objTint = (k.order[0] & kOrderTint) != 0;
+    const bool cut = (k.order[0] & kOrderCut) != 0;
+    if (cut) s.insert(s.find("out vec4 o_color;"), "in float v_cut;\nuniform vec4 u_cutin;\n");
     if (objTint) s.insert(s.find("out vec4 o_color;"), "uniform vec4 u_objtint;\nuniform float u_objcover;\n");
     s += "void main() {\n"
          "  ivec4 cprev = u_tevreg[0], creg0 = u_tevreg[1], creg1 = u_tevreg[2], creg2 = u_tevreg[3];\n"
@@ -583,6 +595,9 @@ static std::string genFS(const ShaderKey& k) {
         if (!(c0 == 7 && c1 == 7 && op <= 1)) s += "  if (!(" + e + ")) discard;\n";
     }
     s += "  vec4 color = vec4(outc) / 255.0;\n";
+    if (cut)  // the inside: the backs of its faces, flat, in the colour asked for
+        s += "  if (v_cut < 0.0) discard;\n"
+             "  if (!gl_FrontFacing && u_cutin.a > 0.0) color = vec4(mix(color.rgb, u_cutin.rgb, u_cutin.a), 1.0);\n";
     if (k.fogType) {
         // u_fog: x = A, y = B, z = C, w = 1 for orthographic. The depth is the
         // pixel's own (zw / w, screen-linear, as GX's rasterizer gives fog): a
@@ -671,6 +686,8 @@ static void setupProgram(GLuint p, ShaderProgram& sp, bool aside = false) {
     sp.uLineWidth = glGetUniformLocation(p, "u_linewidth");
     sp.uGoopRef = glGetUniformLocation(p, "u_goopref");
     sp.uObjTint = glGetUniformLocation(p, "u_objtint");
+    sp.uCut = glGetUniformLocation(p, "u_cut");
+    sp.uCutIn = glGetUniformLocation(p, "u_cutin");
     sp.uObjCover = glGetUniformLocation(p, "u_objcover");
     loc = glGetUniformLocation(p, "u_goop");
     if (loc >= 0) glUniform1i(loc, kGoopUnit);
@@ -1189,7 +1206,7 @@ const ShaderProgram* shaderForCurrentState(bool depthOnly, bool lines) {
     buildKey(k);
     k.depthOnly = depthOnly;
     if (depthOnly || lines)  // nothing to tint: their programs are as ever
-        for (uint32_t st = 0; st < 16; st++) k.order[st] &= ~(kOrderGoop | kOrderTint);
+        for (uint32_t st = 0; st < 16; st++) k.order[st] &= ~(kOrderGoop | kOrderTint | kOrderCut);
     key.indScale[0] = k.numInd ? g.bp[BP_RAS1_SS0] : 0;
     key.indScale[1] = k.numInd ? g.bp[BP_RAS1_SS0 + 1] : 0;
     if (lines) return lineProgram(key);

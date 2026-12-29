@@ -280,6 +280,8 @@ typedef struct PortExtension {
 	int (*playerAim)(void* mario, short* yaw, short* tilt);
 	// Mario drawn laid along the ground under him (as in the game's slides): 1 for this Mario
 	int (*playerGroundTilt)(void* mario);
+	// The animation Mario is drawn in this tick: `id` (and its rate) as the game asked (setAnimation), or another.
+	int (*playerAnim)(void* mario, int id, float* rate);
 	// Parts of a TMario to leave out while the rest of him is drawn
 	// (PORT_PLAYER_PART_*, ORed; 0 none): a first-person camera, where the
 	// player sees his body looking down.
@@ -421,6 +423,8 @@ int port_ext_allow_save_states(const char** reason);
 int port_ext_hide_player_model(void* mario);
 int port_ext_player_aim(void* mario, short* yaw, short* tilt);
 int port_ext_player_ground_tilt(void* mario);
+// TMario::setAnimation asks which animation it is (playerAnim above): `id` unless an extension plays one of its own.
+int port_ext_player_anim(void* mario, int id, float* rate);
 // hiddenPlayerParts: his head (the head joint, and the face, hair and cap hung
 // from it); FLUDD (not drawn; it still sprays)
 #define PORT_PLAYER_PART_HEAD  1u
@@ -548,6 +552,15 @@ void port_ext_clear_model_tints(void);
 // packet's model is tinted (it set the tint), and end is to be called then.
 int port_ext_shape_tint_begin(const void* packet);
 void port_ext_shape_tint_end(void);
+// The model cut by a plane (the mod API's actor->set_cut): its shapes are drawn again for its other half;
+// 1 while there is another half to draw (after the shape's draw, before port_ext_shape_tint_end).
+int port_ext_shape_again(void);
+// World space: `at` and `normal` the plane, `above` and `below` how each half is moved (three rows of four),
+// `inside` 0xRRGGBBAA. NULL `at`: whole again.
+void port_ext_set_model_cut(const void* model, const void* packets, unsigned bytes, const float* at, const float* normal,
+                            const float* above, const float* below, unsigned inside);
+// The view matrix the game's models are drawn with now (three rows of four; ext/core/game/port_hud.cpp).
+void port_view_matrix(float out[12]);
 
 // ------------------------------------------------------------------ the HUD
 // Parts of the game's own HUD (TGCConsole2) left out of its drawing. Each
