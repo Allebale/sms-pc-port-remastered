@@ -2,7 +2,8 @@
 // whether it loaded (and why not), a switch for each, and the settings mods
 // offer (config->add_option). It is drawn with the mods' own drawing, over
 // theirs, and has the keyboard and controllers while it is open, so mods need
-// no menus or keys of their own for their settings.
+// no menus or keys of their own for their settings. Typing searches: only the
+// mods and settings whose names hold what is typed are listed.
 #include "mod_host.h"
 
 #include <math.h>
@@ -10,6 +11,7 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <string>
 
 using namespace modhost;
 
@@ -20,6 +22,7 @@ int s_sel   = 0;   // the selected row
 float s_scroll = 0;
 uint16_t s_prevButtons = 0;
 int s_stickDir = 0, s_stickHeld = 0; // the stick as a d-pad, with repeat
+std::string s_search;                 // typed on the keyboard: lists only what matches
 // menuPad comes once per displayed frame (the pads are read once a frame), so
 // the repeat counts 30 fps frames scaled to the frame rate in force: the first
 // repeat after 0.7 s, then every 1/6 s, at 30, 60 and 120 alike.
@@ -35,14 +38,43 @@ struct Row {
 	ModOption* opt; // null: the mod's own row
 };
 
+// `text` holds `query`, letters' case aside (ASCII; other bytes as they are)
+bool holds(const std::string& text, const std::string& query)
+{
+	auto low = [](unsigned char c) { return (char)(c >= 'A' && c <= 'Z' ? c + 32 : c); };
+	if (query.size() > text.size())
+		return false;
+	for (size_t i = 0; i + query.size() <= text.size(); i++) {
+		size_t k = 0;
+		while (k < query.size() && low(text[i + k]) == low(query[k]))
+			k++;
+		if (k == query.size())
+			return true;
+	}
+	return false;
+}
+
+// Every mod and its settings; while searching, a mod whose name or
+// description matches with all its settings, else only the settings that
+// match (by their name or their choices) under their mod's row.
 std::vector<Row> rows()
 {
 	std::vector<Row> out;
 	for (SmsMod* m : g_mods) {
-		out.push_back(Row{m, nullptr});
+		const bool modHit = s_search.empty() || holds(m->name, s_search) || holds(m->description, s_search);
+		std::vector<Row> opts;
 		if (m->state == SmsMod::LOADED)
-			for (ModOption& o : m->options)
-				out.push_back(Row{m, &o});
+			for (ModOption& o : m->options) {
+				bool hit = modHit || holds(o.label, s_search);
+				for (size_t c = 0; !hit && c < o.choices.size(); c++)
+					hit = holds(o.choices[c], s_search);
+				if (hit)
+					opts.push_back(Row{m, &o});
+			}
+		if (!modHit && opts.empty())
+			continue;
+		out.push_back(Row{m, nullptr});
+		out.insert(out.end(), opts.begin(), opts.end());
 	}
 	return out;
 }
@@ -175,6 +207,7 @@ bool menuOpen() { return s_open; }
 void menuToggle()
 {
 	s_open = !s_open;
+	s_search.clear();
 	s_prevButtons = 0xFFFF; // what is held as it opens does nothing
 }
 
@@ -182,6 +215,30 @@ void menuKey(int sc, int down, int)
 {
 	if (!down)
 		return;
+	// letters, digits and (once searching) spaces search; Backspace takes the
+	// last one back, and Escape clears the search before it closes the menu
+	char typed = 0;
+	if (sc >= 4 && sc <= 29)
+		typed = (char)('a' + sc - 4);
+	else if (sc >= 30 && sc <= 38)
+		typed = (char)('1' + sc - 30);
+	else if (sc == 39)
+		typed = '0';
+	else if (sc == kSpace && !s_search.empty())
+		typed = ' ';
+	if (typed && s_search.size() < 40) {
+		s_search += typed;
+		s_sel = 0, s_scroll = 0;
+		return;
+	}
+	if (!s_search.empty() && (sc == kBackspace || sc == kEscape)) {
+		if (sc == kBackspace)
+			s_search.pop_back();
+		else
+			s_search.clear();
+		s_sel = 0, s_scroll = 0;
+		return;
+	}
 	switch (sc) {
 	case kUp: press(0); break;
 	case kDown: press(1); break;
@@ -256,6 +313,11 @@ void menuDraw()
 		loaded += m->state == SmsMod::LOADED;
 	snprintf(count, sizeof count, "%d of %d on", loaded, (int)g_mods.size());
 	d->text(x + w - 10, y + 8, 12, dim, SMS_TEXT_RIGHT, count);
+	// the search, after the title
+	{
+		std::string shown = s_search.empty() ? std::string("Type to search") : "Search  " + s_search + "_";
+		d->text(x + 70, y + 8, 12, s_search.empty() ? dim : accent, 0, shown.c_str());
+	}
 	// the list, scrolled to keep the selected row in view
 	const float top = y + headH + 4, viewH = h - headH - footH - 8;
 	float selY = 0, at = 0;
@@ -296,9 +358,12 @@ void menuDraw()
 	d->clip_pop();
 	if (g_mods.empty())
 		d->text(x + 10, top + 4, 12, dim, 0, "No native mods in mods/.");
+	else if (r.empty())
+		d->text(x + 10, top + 4, 12, dim, 0, "No mod or setting matches the search.");
 	d->rect(x, y + h - footH, w, 1, SMS_RGBA(80, 80, 92, 240));
 	d->text(x + w * 0.5f, y + h - footH + 6, 10, dim, SMS_TEXT_CENTER,
-	        "UP/DOWN choose   LEFT/RIGHT change   ENTER switch   ESC close");
+	        s_search.empty() ? "UP/DOWN choose   LEFT/RIGHT change   ENTER switch   TYPE search   ESC close"
+	                         : "UP/DOWN choose   LEFT/RIGHT change   BACKSPACE delete   ESC clear search");
 }
 
 } // namespace modhost
