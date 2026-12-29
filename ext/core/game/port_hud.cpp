@@ -22,6 +22,7 @@
 #include <JSystem/J2D/J2DScreen.hpp>
 #include <JSystem/JKernel/JKRHeap.hpp>
 #include <JSystem/JParticle/JPAEmitter.hpp>
+#include <JSystem/JUtility/JUTResFont.hpp>
 #include <JSystem/JUtility/JUTTexture.hpp>
 #include <JSystem/ResTIMG.hpp>
 #include <dolphin/gx.h>
@@ -309,3 +310,8 @@ extern "C" void port_hud_draw(void* console, int afterDraw)
 	else
 		before(c);
 }
+
+// Whether the game's font has two-byte characters (a language pack's: Korean, Hindi, Japanese), so a
+// single byte from 0x80 up would be taken as the first half of one.
+extern JUTResFont* gpSystemFont;
+extern "C" int port_font_two_byte(void) { return gpSystemFont && gpSystemFont->isLeadByte(0x90); }

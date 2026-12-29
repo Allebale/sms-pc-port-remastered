@@ -139,6 +139,8 @@ const Atlas* atlas(int style) {
 
 // the glyph index for a system-font character code, -1 for other characters
 int glyphIndex(int chr) {
+    // a two-byte letter (a Japanese font's Shift-JIS codes) is no button, whatever its second byte is
+    if (chr > 0xFF && chr <= 0xFFFF) return -1;
     switch (chr & 0xFF) {
     case '@': return 0;   // A
     case '#': return 1;   // B

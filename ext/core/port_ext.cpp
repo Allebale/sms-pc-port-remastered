@@ -451,9 +451,16 @@ static char s_talkText[1024];
 static int s_talkTextOn;
 
 extern "C" const char* port_language_code(void);
+extern "C" int port_font_two_byte(void); // game/port_hud.cpp
+
+extern "C" int port_text_in_letters(const char* utf8, char* out, int size); // platform/misc/language.cpp
 
 extern "C" int port_text_for_game(const char* utf8, char* out, int size)
 {
+	// a language whose letters only its pack's fonts have: the text in those, when they have it all
+	const int own = port_text_in_letters(utf8, out, size);
+	if (own > 0)
+		return own;
 	// Polish letter, its slot in the Polish pack's fonts (scripts/translation-kit/extra_letters.py), the plain one
 	static const struct {
 		uint32_t cp;
@@ -465,6 +472,7 @@ extern "C" int port_text_for_game(const char* utf8, char* out, int size)
 	               {0x17B, 0xAF, 'Z'}};
 	const char* lang  = port_language_code();
 	const bool polish = lang && lang[0] == 'p' && lang[1] == 'l' && (lang[2] == 0 || lang[2] == '-');
+	const bool twoByte = port_font_two_byte() != 0;
 	int n             = 0;
 	if (size <= 0)
 		return 0;
@@ -516,8 +524,13 @@ extern "C" int port_text_for_game(const char* utf8, char* out, int size)
 		if (plain)
 			for (; *plain && n < size - 1; plain++)
 				out[n++] = *plain;
-		else
+		else {
+			// a font with two-byte characters has no accented letters of one byte: the plain ones
+			static const char kPlain[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+			if (b >= 0x80 && twoByte)
+				b = b >= 0xC0 ? (unsigned char)kPlain[b - 0xC0] : b == 0xA1 ? '!' : '?';
 			out[n++] = (char)b;
+		}
 	}
 	out[n] = 0;
 	return n;
@@ -529,9 +542,26 @@ extern "C" void port_ext_set_talk_text(const char* text)
 	if (!text || !*text)
 		return;
 	static char given[1024];
-	port_text_for_game(text, given, (int)sizeof given); // one byte a letter
-	const int kWidth = 30, kEnd = (int)sizeof s_talkText - 2;
+	port_text_for_game(text, given, (int)sizeof given);
 	int at = 0, col = 0;
+	const int kWidth = 30, kEnd = (int)sizeof s_talkText - 3;
+	const bool twoByte = port_font_two_byte() != 0;
+	// a letter's bytes: two in a font with two-byte characters, for its lead bytes
+	#define PORT_LETTER(p) (twoByte && ((unsigned char)*(p) >= 0x81 && (unsigned char)*(p) <= 0x9F || (unsigned char)*(p) >= 0xE0) && (p)[1] ? 2 : 1)
+	// a text whose own lines fit already is shown as it is (its spaces too: Arabic lines are set to the right by them)
+	bool fits = strchr(given, '\n') != 0;
+	for (const char* p = given; *p && fits; p += PORT_LETTER(p)) {
+		col  = *p == '\n' ? 0 : col + 1;
+		fits = col <= kWidth;
+	}
+	col = 0;
+	if (fits) {
+		for (const char* p = given; *p && at < kEnd; p++)
+			s_talkText[at++] = (unsigned char)*p >= 0x20 && *p != 0x7f || *p == '\n' ? *p : '?';
+		s_talkText[at] = 0;
+		s_talkTextOn   = 1;
+		return;
+	}
 	for (const char* p = given; *p && at < kEnd;) {
 		if (*p == '\n') { // a line of the text's own
 			s_talkText[at++] = '\n', col = 0, p++;
@@ -541,21 +571,21 @@ extern "C" void port_ext_set_talk_text(const char* text)
 			p++;
 			continue;
 		}
-		int word = 0;
-		while (p[word] && p[word] != ' ' && p[word] != '\n')
-			word++;
-		if (word > kWidth)
-			word = kWidth;
+		int word = 0, bytes = 0; // (its letters, and their bytes)
+		while (word < kWidth && p[bytes] && p[bytes] != ' ' && p[bytes] != '\n')
+			bytes += PORT_LETTER(p + bytes), word++;
 		if (col > 0 && col + 1 + word > kWidth)
 			s_talkText[at++] = '\n', col = 0;
 		else if (col > 0)
 			s_talkText[at++] = ' ', col++;
-		for (int k = 0; k < word && at < kEnd; k++, col++) {
+		for (int k = 0; k < bytes && at < kEnd; k++) {
 			const unsigned char c = (unsigned char)p[k];
-			s_talkText[at++] = c >= 0x20 && c != 0x7f ? (char)c : '?'; // one byte a character
+			s_talkText[at++] = c >= 0x20 && c != 0x7f ? (char)c : '?';
 		}
-		p += word;
+		col += word;
+		p += bytes;
 	}
+	#undef PORT_LETTER
 	s_talkText[at] = 0;
 	s_talkTextOn   = at > 0;
 }
