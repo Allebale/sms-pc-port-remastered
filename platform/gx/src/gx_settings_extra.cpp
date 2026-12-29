@@ -90,13 +90,14 @@ const Values& wideValues() {
     static bool built;
     if (!built) {
         built = true;
-        // the widths of 16:10, 16:9 and 21:9 over 4:3
-        list = numbers({1.0f, 1.2f, 4.0f / 3.0f, 1.75f}, GXPC_GetWidescreen(), kSameWide, [](float v, char* out, size_t n) {
+        // the widths of 16:10, 16:9, 21:9 and 32:9 over 4:3
+        list = numbers({1.0f, 1.2f, 4.0f / 3.0f, 1.75f, 8.0f / 3.0f}, GXPC_GetWidescreen(), kSameWide, [](float v, char* out, size_t n) {
             const auto is = [&](float w) { return fabsf(v - w) < kSameWide; };
             if (v < 1.0f + kSameWide) snprintf(out, n, "Original (4 by 3)");
             else if (is(1.2f)) snprintf(out, n, "16 by 10");
             else if (is(4.0f / 3.0f)) snprintf(out, n, "16 by 9");
             else if (is(1.75f)) snprintf(out, n, "21 by 9");
+            else if (is(8.0f / 3.0f)) snprintf(out, n, "32 by 9");
             else snprintf(out, n, "Wide %.2f", double(v * 4.0f / 3.0f));
         });
     }
@@ -264,6 +265,15 @@ int texturesSet(int i) {
     return 1;
 }
 
+int coverCount() { return 2; }
+const char* coverName(int i) { return i == 1 ? "HUD and Menus" : i == 0 ? "Everything" : ""; }
+int coverGet() { return hiresHudOnly() ? 1 : 0; }
+int coverSet(int i) {
+    if (i < 0 || i > 1) return 0;
+    hiresSetHudOnly(i == 1);
+    return 1;
+}
+
 // the values are Per Stage, All At Once, While Playing: the loading modes 1, 2 and 0
 const int kLoadModes[3] = {1, 2, 0};
 int loadingCount() { return 3; }
@@ -331,6 +341,9 @@ const PortSetting kSettings[] = {
     {"textures", PORT_SETTINGS_PAGE_GRAPHICS, 100, "HD Textures",
      "Replaces the game's textures with the HD pack. Needs a lot of video memory.", 0, texturesAvailable,
      offOnCount, offOnName, texturesGet, texturesSet},
+    {"textureCover", PORT_SETTINGS_PAGE_GRAPHICS, 105, "HD Textures For",
+     "Everything, or only the HUD, menus and text, the world as the game has it.", 0, texturesAvailable,
+     coverCount, coverName, coverGet, coverSet},
     {"textureLoading", PORT_SETTINGS_PAGE_GRAPHICS, 110, "HD Texture Loading",
      "Read per area, all at once (4 GB) or as drawn. Takes effect from the next area.", 1, texturesAvailable,
      loadingCount, loadingName, loadingGet, loadingSet},
