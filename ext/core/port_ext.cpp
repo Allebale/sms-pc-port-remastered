@@ -451,6 +451,7 @@ static char s_talkText[1024];
 static int s_talkTextOn;
 
 extern "C" const char* port_language_code(void);
+extern "C" int port_font_two_byte(void); // game/port_hud.cpp
 
 extern "C" int port_text_for_game(const char* utf8, char* out, int size)
 {
@@ -465,6 +466,7 @@ extern "C" int port_text_for_game(const char* utf8, char* out, int size)
 	               {0x17B, 0xAF, 'Z'}};
 	const char* lang  = port_language_code();
 	const bool polish = lang && lang[0] == 'p' && lang[1] == 'l' && (lang[2] == 0 || lang[2] == '-');
+	const bool twoByte = port_font_two_byte() != 0;
 	int n             = 0;
 	if (size <= 0)
 		return 0;
@@ -516,8 +518,13 @@ extern "C" int port_text_for_game(const char* utf8, char* out, int size)
 		if (plain)
 			for (; *plain && n < size - 1; plain++)
 				out[n++] = *plain;
-		else
+		else {
+			// a font with two-byte characters has no accented letters of one byte: the plain ones
+			static const char kPlain[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
+			if (b >= 0x80 && twoByte)
+				b = b >= 0xC0 ? (unsigned char)kPlain[b - 0xC0] : b == 0xA1 ? '!' : '?';
 			out[n++] = (char)b;
+		}
 	}
 	out[n] = 0;
 	return n;
