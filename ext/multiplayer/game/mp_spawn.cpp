@@ -23,6 +23,7 @@
 #include <Strategic/ObjManager.hpp>
 #include <Strategic/Strategy.hpp>
 #include <Enemy/Conductor.hpp>
+#include <Enemy/SmallEnemy.hpp>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -180,6 +181,15 @@ TLiveActor* copyOf(TLiveActor* orig, const MpgCmd& c)
 	TLiveActor* copy       = made ? dynamic_cast<TLiveActor*>(made) : nullptr;
 	if (copy) {
 		copy->load(body);
+		// An enemy that carries a blue or a red coin makes that coin in loadAfter, into the item
+		// manager's array, which has no room to spare and no check (TObjManager::manageObj): it wrote
+		// over what lay after it. A copy carries an ordinary coin (there is one of each blue and red
+		// one), and the managers have room for whatever else a copy's loadAfter makes.
+		if (TSmallEnemy* e = dynamic_cast<TSmallEnemy*>(copy))
+			if ((u32)e->mCoinId < 0x32 || e->mCoinId == 200)
+				e->mCoinId = 100;
+		roomIn(gpItemManager);
+		roomIn(gpMapObjManager);
 		copy->loadAfter();
 	}
 	s_copying = false;
