@@ -13,6 +13,8 @@
 #include <cstdlib>
 #include <cctype>
 #include <cstring>
+#include <stdio.h>
+#include <map>
 #include <string>
 #include <strings.h>
 #include <sys/stat.h>
@@ -100,6 +102,60 @@ extern "C" const char* port_language_pack_dir(void)
 	         "playing in English\n",
 	         l->code, l->code, l->code);
 	return nullptr;
+}
+
+// UTF-8 text in a pack's own letters: letters.txt in the pack, a line a letter ("<letter> <its code in the pack's
+// fonts, decimal>"; the launcher puts it there), for the languages whose letters the disc's fonts lack. A letter may
+// be several characters (a Hindi syllable): the longest one fits first. ASCII stays as it is. Returns the bytes
+// written, or -1 without such a pack or with a letter it has not (nothing to show then).
+extern "C" int port_text_in_letters(const char* utf8, char* out, int size)
+{
+	static std::map<std::string, unsigned> letters;
+	static size_t longest;
+	static bool read;
+	if (!read) {
+		read = true;
+		const char* dir = port_language_pack_dir();
+		if (FILE* f = dir ? fopen((std::string(dir) + "/letters.txt").c_str(), "rb") : nullptr) {
+			char line[128];
+			while (fgets(line, sizeof line, f)) {
+				const char* cut     = strrchr(line, ' ');
+				const unsigned code = cut ? (unsigned)strtoul(cut + 1, nullptr, 10) : 0;
+				if (code < 0x80 || code > 0xFFFF || cut == line)
+					continue;
+				const std::string letter(line, cut - line);
+				letters[letter] = code;
+				if (letter.size() > longest)
+					longest = letter.size();
+			}
+			fclose(f);
+		}
+	}
+	if (letters.empty() || !utf8 || size <= 0)
+		return -1;
+	int n = 0;
+	for (const char* t = utf8; *t;) {
+		size_t len    = strnlen(t, longest);
+		unsigned code = 0;
+		for (; len && !code; len -= code ? 0 : 1) {
+			const auto it = letters.find(std::string(t, len));
+			if (it != letters.end())
+				code = it->second;
+		}
+		if (!code) {
+			if ((unsigned char)*t >= 0x80)
+				return -1;
+			code = (unsigned char)*t, len = 1;
+		}
+		if (n + 2 >= size)
+			return -1;
+		if (code > 0xFF)
+			out[n++] = (char)(code >> 8);
+		out[n++] = (char)(code & 0xFF);
+		t += len;
+	}
+	out[n] = 0;
+	return n;
 }
 
 extern "C" int port_language_active(void) { return port_language_pack_dir() != nullptr; }
