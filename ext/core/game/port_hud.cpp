@@ -98,10 +98,13 @@ void sparkle(JPABaseEmitter* emitter, bool hidden)
 // Pictures of the HUD's own given others (port_hud_picture): by pane tag, each a texture of RGBA8 of its
 // own in the system heap (it outlives stages), laid on the pane before each draw. A stage's HUD is made
 // afresh with the game's textures, so each new one takes them again.
-enum { kMaxPictures = 16 };
+enum { kMaxPictures = 48 };
 struct HudPicture {
 	u32 tag;
 	ResTIMG* image; // header, then the image
+	const ResTIMG* laid; // what this one last put on the pane
+	const ResTIMG* own;  // the pane's own, from before it (good while `laid` is on the pane: the same HUD)
+	bool drop;           // given back: the pane's own again at the next draw
 };
 HudPicture s_pictures[kMaxPictures];
 
@@ -110,15 +113,25 @@ void pictures(TGCConsole2* c)
 	if (!c->unkB0)
 		return;
 	for (int i = 0; i < kMaxPictures; i++) {
-		const HudPicture& p = s_pictures[i];
+		HudPicture& p = s_pictures[i];
 		if (!p.image)
 			continue;
-		J2DPane* pane = c->unkB0->search(p.tag);
-		if (!pane || pane->getTag() != 0x12) // a J2DPicture
+		J2DPane* pane   = c->unkB0->search(p.tag);
+		J2DPicture* pic = pane && pane->getTag() == 0x12 ? (J2DPicture*)pane : nullptr; // a J2DPicture
+		const ResTIMG* on = pic && pic->getTexture(0) ? pic->getTexture(0)->getTexInfo() : nullptr;
+		if (p.drop) {
+			if (on && on == p.laid && p.own)
+				pic->changeTexture(p.own, 0);
+			JKRHeap::free(p.image, JKRHeap::getSystemHeap());
+			memset(&p, 0, sizeof p);
 			continue;
-		J2DPicture* pic = (J2DPicture*)pane;
-		if (pic->getTexture(0) && pic->getTexture(0)->getTexInfo() != p.image)
-			pic->changeTexture(p.image, 0);
+		}
+		if (!on || on == p.image)
+			continue;
+		if (on != p.laid)
+			p.own = on;
+		pic->changeTexture(p.image, 0);
+		p.laid = p.image;
 	}
 }
 
@@ -233,11 +246,9 @@ extern "C" int port_hud_picture(const char* name, const unsigned char* rgba, int
 	for (int i = 0; i < kMaxPictures; i++)
 		if (s_pictures[i].image && s_pictures[i].tag == tag)
 			at = i;
-	if (!rgba) { // the game's own again from the next stage's HUD (this one keeps it till then)
-		if (at >= 0) {
-			JKRHeap::free(s_pictures[at].image, JKRHeap::getSystemHeap());
-			s_pictures[at].image = nullptr;
-		}
+	if (!rgba) { // the game's own again from the next draw (its image is freed then: the pane has it till then)
+		if (at >= 0)
+			s_pictures[at].drop = true;
 		return 1;
 	}
 	if (w < 4 || h < 4 || w > 256 || h > 256 || (w & (w - 1)) || (h & (h - 1)))
@@ -268,9 +279,12 @@ extern "C" int port_hud_picture(const char* name, const unsigned char* rgba, int
 			out += 64;
 		}
 	DCFlushRange(t, sizeof(ResTIMG) + bytes);
-	if (s_pictures[at].image)
-		JKRHeap::free(s_pictures[at].image, JKRHeap::getSystemHeap());
-	s_pictures[at].tag = tag, s_pictures[at].image = t;
+	HudPicture& p = s_pictures[at];
+	if (p.image)
+		JKRHeap::free(p.image, JKRHeap::getSystemHeap());
+	else
+		p.laid = p.own = nullptr;
+	p.tag = tag, p.image = t, p.drop = false;
 	return 1;
 }
 

@@ -182,6 +182,7 @@ int modg_actor_colors(SmsObject o, SmsColor* out, int max);
 const char* modg_actor_class_name(SmsObject o);
 const char* modg_actor_manager_class(SmsObject o);
 int modg_object_set_coat(SmsObject o, SmsColor c);
+int port_goop_kind_tint(int kind, unsigned colour); // ext/multiplayer/game/mp_goop.cpp
 int modg_out_of_walls(const SmsVec3* at, float radius, SmsVec3* out, SmsVec3* normal);
 int modg_player_burn(void);
 int modg_player_hurt(int points);
