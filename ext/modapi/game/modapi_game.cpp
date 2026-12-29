@@ -2006,8 +2006,15 @@ extern "C" int modg_player_play_anim(const char* name, float speed)
 // over it at once (no closing and opening between: a count of 3, 2, 1). Its priority (unk3F0) is the lowest, so a
 // game message wanting the balloon closes it and comes up after (startAppearBalloon's queue, unk3F4).
 static char s_fluddText[0x400];
+// Without a text: 1 when his balloon and NPCs' show the letters of a language pack with fonts of its own (Cyrillic, Arabic,
+// Chinese...; its letters.txt), 0 when not.
+extern "C" int port_text_in_letters(const char* utf8, char* out, int size);
 extern "C" int modg_fludd_says(const char* text, float seconds)
 {
+	if (!text) {
+		char none[4];
+		return port_text_in_letters("", none, (int)sizeof none) == 0;
+	}
 	TMarDirector* d = s_stageReady ? gpMarDirector : 0;
 	TGCConsole2* c  = d ? d->getConsole() : 0;
 	if (!c || !text || !c->unk3B0 || !c->unk3B4 || !c->unk3B8 || !c->unk3D4 || !c->unk3D8 || !c->unk3DC
