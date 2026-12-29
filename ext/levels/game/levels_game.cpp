@@ -10,6 +10,7 @@
 #include "sms_mod.h"
 
 extern "C" const char* port_language_code(void);
+extern "C" int port_text_in_letters(const char* utf8, char* out, int size); // platform/misc/language.cpp
 
 #include <JSystem/JDrama/JDRNameRefGen.hpp>
 #include <System/Application.hpp>
@@ -72,6 +73,7 @@ namespace {
 
 struct Level {
 	Str dir, id, name, author, description;
+	Str title; // its name when `name` is in a language pack's own letters (only the game's font can show those)
 	int shines, blues; // how many it has (level.ini's, as the World editor counts them), 0 not known
 	// its episodes (level.ini's episodes, episodeN and episodeN_shine): stages 0..episodes-1, each
 	// with a name and the Shine that is its own (-1 none); 0 or 1: no episode select
@@ -347,7 +349,7 @@ void enter()
 	fm->setFlag(recordFlag(), s_record);
 	s_guard = false;
 	s_in    = true;
-	port_log("[levels] in %s: %d Shines, %d blue coins of its own\n", s_level.name.c_str(), (int)s_shines.size(), (int)s_blues.size());
+	port_log("[levels] in %s: %d Shines, %d blue coins of its own\n", s_level.title.c_str(), (int)s_shines.size(), (int)s_blues.size());
 }
 
 void leave()
@@ -365,7 +367,7 @@ void leave()
 	fm->setFlag(kBlueTotal, s_fileBlues);
 	fm->setFlag(recordFlag(), s_fileRecord);
 	s_guard = false;
-	port_log("[levels] left %s: the save file's Shines back\n", s_level.name.c_str());
+	port_log("[levels] left %s: the save file's Shines back\n", s_level.title.c_str());
 }
 
 // The file's flags put back for a save to the card and back out after it (TFlagManager::save,
@@ -452,10 +454,10 @@ void chooseNextStage()
 				continue;
 			next.unk0 = (u8)s_area;
 			next.unk1 = (u8)e;
-			port_log("[levels] after the Shine: episode %d of %s\n", e + 1, s_level.name.c_str());
+			port_log("[levels] after the Shine: episode %d of %s\n", e + 1, s_level.title.c_str());
 			return;
 		}
-		port_log("[levels] after the Shine: every episode of %s got, back\n", s_level.name.c_str());
+		port_log("[levels] after the Shine: every episode of %s got, back\n", s_level.title.c_str());
 	}
 	if (next.unk0 != s_area)
 		return;
@@ -497,7 +499,7 @@ void missNextArea()
 	if (!s_afterShineNext || !s_open || s_area < 0 || cur.unk0 != s_area || cur.unk1 == 0xFF)
 		return;
 	gpApplication.mNextArea.set(cur.unk0, cur.unk1, cur.unk2);
-	port_log("[levels] a life lost: stage %d of %s again\n", cur.unk1 + 1, s_level.name.c_str());
+	port_log("[levels] a life lost: stage %d of %s again\n", cur.unk1 + 1, s_level.title.c_str());
 }
 
 // Mario lost his last life (port_ext.h's takeGameOver): with the stage again chosen, no game over
@@ -509,7 +511,7 @@ int takeGameOver()
 		return 0;
 	if (TFlagManager* fm = TFlagManager::getInstance())
 		fm->setFlag(0x20001, 3);
-	port_log("[levels] game over in %s: three lives, the stage again\n", s_level.name.c_str());
+	port_log("[levels] game over in %s: three lives, the stage again\n", s_level.title.c_str());
 	return 1;
 }
 
@@ -623,6 +625,7 @@ extern "C" int port_levels_open(const char* dir)
 		if (lang.size() > 8 && lang.compare(lang.size() - 8, 8, "-eclipse") == 0)
 			lang.erase(lang.size() - 8);
 		int nameFit = 0, descriptionFit = 0, episodeFit[8] = {0};
+		Str ownName;
 		char line[1024];
 		while (fgets(line, sizeof line, f)) {
 			Str s = line;
@@ -630,6 +633,20 @@ extern "C" int port_levels_open(const char* dir)
 			if (eq == Str::npos || s[0] == '#' || s[0] == ';')
 				continue;
 			Str k = trim(s.substr(0, eq)), v = trim(s.substr(eq + 1));
+			// a text in a language whose letters only its pack's fonts have ("name_ru", "episode0_zh"; an older game
+			// doesn't look at these keys): with a pack that has them all, else the text in English
+			const size_t under = k.rfind('_');
+			if (under != Str::npos && languageFit(k.substr(under + 1), lang)) {
+				const Str base = k.substr(0, under);
+				char own[1024];
+				if (port_text_in_letters(v.c_str(), own, (int)sizeof own) > 0) {
+					if (base == "name")
+						ownName = own;
+					else if (base.size() == 8 && base.compare(0, 7, "episode") == 0 && base[7] >= '0' && base[7] <= '7')
+						l.episodeName[base[7] - '0'] = own, episodeFit[base[7] - '0'] = 3;
+				}
+				continue;
+			}
 			// UTF-8 as the game's fonts have it (one byte a letter)
 			{
 				char shown[1024];
@@ -686,6 +703,9 @@ extern "C" int port_levels_open(const char* dir)
 			}
 		}
 		fclose(f);
+		l.title = l.name;
+		if (!ownName.empty())
+			l.name = ownName;
 	}
 	if (l.episodes > (int)s_scenes.size())
 		l.episodes = (int)s_scenes.size();
@@ -714,7 +734,7 @@ extern "C" int port_levels_open(const char* dir)
 	s_upper.clear();
 	for (size_t i = 0; i < s_level.name.size(); i++)
 		s_upper += (char)toupper((unsigned char)s_level.name[i]);
-	port_log("[levels] opened %s (%s): %d stage(s), area %d\n", s_level.name.empty() ? s_level.id.c_str() : s_level.name.c_str(),
+	port_log("[levels] opened %s (%s): %d stage(s), area %d\n", s_level.title.empty() ? s_level.id.c_str() : s_level.title.c_str(),
 	         s_level.dir.c_str(), stages, s_area);
 	return 1;
 }
@@ -957,4 +977,4 @@ extern "C" void port_levels_set_after_shine(int next_episode) { s_afterShineNext
 extern "C" int port_levels_after_shine(void) { return s_afterShineNext ? 1 : 0; }
 
 // The open level's name as written (its level.ini's), or "".
-extern "C" const char* port_levels_title(void) { return s_open ? s_level.name.c_str() : ""; }
+extern "C" const char* port_levels_title(void) { return s_open ? s_level.title.c_str() : ""; }
