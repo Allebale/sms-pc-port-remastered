@@ -132,7 +132,7 @@ Options can be kept in [`settings.txt`](settings.txt) (`resolution = 2`, `textur
 | `SMS_ASPECT=stretch` | fill the window instead of keeping the picture's shape; `integer` keeps whole multiples of 640x528 |
 | `SMS_PRESENT_FILTER=sharp` | scale the picture with crisp pixels (`nearest` for none at all; default `bilinear`, which averages when the internal resolution is above the window's; `fsr` upscales a lower internal resolution with AMD FSR 1, sharpened as much as `SMS_SHARPEN` asks; `nis` with NVIDIA Image Scaling, sharpened from NVIDIA's default up as `SMS_SHARPEN` asks) |
 | `SMS_FSR_MODE=quality` | with `fsr` or `nis`, render at a share of the picture's size on screen and upscale the rest: `native` (100%), `quality` (67%), `balanced` (59%), `performance` (50%) or `ultraperformance` (33%); it sets the internal resolution in place of `SMS_GX_SCALE` |
-| `SMS_WIDESCREEN=16:9` | widescreen (also `21:9`, `16:10`): a wider view, with the HUD and menus kept 4:3 in the middle; the map screen fills the whole width |
+| `SMS_WIDESCREEN=16:9` | widescreen (also `21:9`, `32:9`, `16:10`): a wider view, with the HUD and menus kept 4:3 in the middle; the map screen fills the whole width |
 | `SMS_FRAME_RATE=30`, `60`, or `120` | gameplay frame rate: 30 (GameCube native), 60 (port default), or 120 (optional) for the title, file select, episode select and stages; the boot logos and movies stay at 30 |
 | `SMS_WIDESCREEN_HUD=edges` | with widescreen, move the gameplay HUD's counters to the left edge and the water gauge to the right one, and the pause menu's Shine tracker, save state and settings hints and save state menu (and Eclipse's own HUD-side text) with them |
 

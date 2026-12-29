@@ -310,6 +310,7 @@ void decodeTexture(const uint8_t* src, uint32_t fmt, uint32_t w, uint32_t h, con
 // Texture packs (gx_hires.cpp)
 bool hiresEnabled();
 bool hiresLog();
+bool hiresHudOnly();  // the packs only for the HUD, menus and text (SMS_TEXTURE_PACK_HUD_ONLY)
 std::string hiresName(const uint8_t* data, uint32_t fmt, uint32_t w, uint32_t h, bool mipmapped, const uint8_t* tlut,
                       uint32_t tlutBytes, bool onlyIfPresent);
 unsigned hiresTexture(const std::string& name, int unit, uint32_t gxW, uint32_t gxH, int* scale);

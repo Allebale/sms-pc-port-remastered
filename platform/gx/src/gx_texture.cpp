@@ -817,7 +817,9 @@ unsigned bindTextureMap(int map, float* outW, float* outH) {
     const std::string* hires = &e.hires;
     std::string under;
     if (plain && !e.hires.empty() && hiresIsLook(e.hires)) hires = &(under = hiresPackName(e.hires));
-    if (!hires->empty()) {
+    // HD textures for the HUD only: what is drawn in perspective (the world) keeps the game's own
+    const bool world = (g.xfReg[XFR_PROJ + 6] & 1) == 0;
+    if (!hires->empty() && !(world && hiresHudOnly() && !hiresIsLook(*hires))) {
         int scale = 0;
         if (GLuint t = hiresTexture(*hires, map, w, h, &scale)) {
             glcBindTexture(map, t);

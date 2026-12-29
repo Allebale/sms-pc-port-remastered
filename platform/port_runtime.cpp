@@ -104,7 +104,7 @@ unsigned int port_select_frame = 0;
 extern "C" int port_vi_multiplier;
 int port_vi_multiplier = 1;
 
-// "16:9", "21:9", "16:10", "on" (16:9), "off"/"0", or a ratio such as 1.85.
+// "16:9", "21:9", "32:9", "16:10", "on" (16:9), "off"/"0", or a ratio such as 1.85.
 static float parse_widescreen(const char* v)
 {
 	if (!v || !*v || !strcmp(v, "0") || !strcmp(v, "off"))
@@ -823,6 +823,7 @@ static const struct {
 	const char* env;
 } kSettings[] = {
 	{ "texture_packs", "SMS_TEXTURE_PACKS" }, // on (mods/textures), off, or folders
+	{ "texture_packs_hud_only", "SMS_TEXTURE_PACK_HUD_ONLY" }, // the packs only for the HUD, menus and text
 	{ "texture_pack_mb", "SMS_TEXTURE_PACK_MB" },
 	{ "texture_pack_preload", "SMS_TEXTURE_PACK_PRELOAD" },
 	{ "texture_pack_pending_mb", "SMS_TEXTURE_PACK_PENDING_MB" },

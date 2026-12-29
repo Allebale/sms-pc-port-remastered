@@ -582,7 +582,20 @@ static int configuredMode() {
     }
     return mode;
 }
-static int preloadMode() { return syncLoading() ? 0 : configuredMode(); }
+// SMS_TEXTURE_PACK_HUD_ONLY=1: the packs only for what is drawn flat on the screen (the HUD, menus, text),
+// the world in the game's own textures. Mario's look stays.
+static std::atomic<int> s_hudOnly{-1};
+bool hiresHudOnly() {
+    int on = s_hudOnly.load();
+    if (on < 0) {
+        const char* e = getenv("SMS_TEXTURE_PACK_HUD_ONLY");
+        s_hudOnly = on = e && (atoi(e) != 0 || !strcmp(e, "on")) ? 1 : 0;
+    }
+    return on != 0;
+}
+void hiresSetHudOnly(bool on) { s_hudOnly = on ? 1 : 0; }
+
+static int preloadMode() { return syncLoading() ? 0 : hiresHudOnly() ? std::min(1, configuredMode()) : configuredMode(); }
 static bool preloading() { return preloadMode() != 0; }
 
 // The levels a pack leaves out are made at the lowest priority, of processor
@@ -650,6 +663,7 @@ void hiresPrefetchResource(const void* ptr, uint32_t size, const char* name) {
     if (s_state != 1 || s_off || !preloading() || !ptr || size < 0x20) return;
     const uint8_t* data = static_cast<const uint8_t*>(ptr);
     bool model = !memcmp(data, "J3D2", 4), particle = !memcmp(data, "JEFFjpa1", 8);
+    if ((model || particle) && hiresHudOnly()) return;  // the world's: they stay the game's own
     if (!model && !particle) {
         if (name) {
             std::string ext = fsString(fsPath(name).extension());
