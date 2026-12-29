@@ -8,6 +8,7 @@
 #include "gx_cheat_menu.h"
 #include "gx_warp_menu.h"
 #include "gx_quit_prompt.h"
+#include "gx_chat.h"
 #include "gx_savestate_overlay.h"
 #include "gx_autosave_overlay.h"
 #include "gx_coop_overlay.h"
@@ -1227,7 +1228,7 @@ int GXPC_MouseCaptured(void) {
     return 0;
 #endif
 }
-int GXPC_GameInputBlocked(void) { return menuVisible(); }
+int GXPC_GameInputBlocked(void) { return menuVisible() || chatOpen(); }
 int GXPC_RequestQuit(void) {
 #ifdef SMS_GX_HAVE_SDL2
     if (s_mode != MODE_WINDOW || !s_window) return 0;
@@ -1529,6 +1530,8 @@ void sms_gx_pump_events(void) {
             }
             continue;
         }
+        // the chat's line, while open, has the keyboard; its key opens it in a multiplayer game
+        if (!menuVisible() && chatHandleEvent(ev)) continue;
         // backtick toggles the debug overlay and is kept from the pad layer
         if ((ev.type == SDL_KEYDOWN || ev.type == SDL_KEYUP) && ev.key.keysym.scancode == SDL_SCANCODE_GRAVE) {
             if (ev.type == SDL_KEYDOWN && !ev.key.repeat) GXPC_OverlayToggle();
@@ -1621,6 +1624,7 @@ void sms_gx_pump_events(void) {
         }
     }
     warpMenuTick();
+    chatTick();
 #endif
 }
 

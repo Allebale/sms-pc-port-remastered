@@ -175,6 +175,7 @@ const Words kWords[] = {
     {"presentFilter", {{"Bilinear", "\"bilinear\""}, {"Sharp", "\"sharp\""}, {"Nearest", "\"nearest\""}, {"FSR 1", "\"fsr\""}, {"NIS", "\"nis\""}}},
     {"fsrMode", {{"Native", "\"native\""}, {"Quality", "\"quality\""}, {"Balanced", "\"balanced\""}, {"Performance", "\"performance\""},
                  {"Ultra Performance", "\"ultraperformance\""}}},
+    {"mpVoice", {{"Off", "\"off\""}, {"Push to Talk", "\"push\""}, {"Open Microphone", "\"open\""}}},
     {"textureCover", {{"Everything", "\"all\""}, {"HUD and Menus", "\"hud\""}}},
     {"textureLoading", {{"Per Stage", "\"stage\""}, {"All At Once", "\"all\""}, {"While Playing", "\"play\""}}},
     {"fullscreenMode", {{"Borderless", "\"desktop\""}, {"Exclusive", "\"exclusive\""}}},
@@ -192,11 +193,11 @@ const Words kWords[] = {
                    {"Steam Deck", "\"steamdeck\""}, {"Nintendo", "\"nintendo\""}}},
 };
 // Off and On, as false and true.
-const char* const kSwitches[] = {"mpCollision", "fxaa", "heatHaze", "specialShines", "textures", "shaderWarmup", "fullscreen", "hudEdges", "overlay", "hdr",
+const char* const kSwitches[] = {"mpCollision", "mpChat", "fxaa", "heatHaze", "specialShines", "textures", "shaderWarmup", "fullscreen", "hudEdges", "overlay", "hdr",
                                  "hdrCalibration", "skipMovies", "invertCameraX", "invertCameraY", "freeCamera", "mouseCamera",
                                  "closeCameraMouse", "cstickOrbit", "rawMouse", "invertFluddAimY", "preciseTimer"};
 // Whole numbers, as shown; Off is 0.
-const char* const kNumbers[] = {"sharpen", "brightness", "frameRate", "hdrPaperWhite", "hdrPeak", "hdrContrast", "hdrSaturation",
+const char* const kNumbers[] = {"mpVoiceVolume", "sharpen", "brightness", "frameRate", "hdrPaperWhite", "hdrPeak", "hdrContrast", "hdrSaturation",
                                 "hdrHighlights", "volume", "musicVolume", "sfxVolume", "surroundMusic", "surroundWalls", "surroundDoppler", "surroundRoom", "azimuth", "cameraSpeed", "mouseSensitivity",
                                 "softTrigger", "stickDeadzone", "rumbleStrength", "fluddTrigger"};
 // 2x and so on as the number; Native is 1 and Off 0.

@@ -76,6 +76,10 @@ enum Kind : uint8_t {
 	                // which passes everyone's on to everyone (a game without it ignores it)
 	K_GOOP,         // host -> client: session, count, a server mod's goop (MPG_CMD_GOOP's paints and cleans: x, y,
 	                // z halved, radius, what, tint, flags), in order with K_CLEAN's (a game without it ignores it)
+	K_CHAT,         // either way: slot, a line of chat: a client's own to the host, which passes everyone's on to
+	                // everyone (a game without it ignores it)
+	K_VOICE,        // either way, unreliable: slot, a piece of a player's voice (gx_chat.cpp's coding), passed on by
+	                // the host to the others (a game without it ignores it)
 };
 // The longest look kept (every region chosen takes 14 bytes).
 const size_t kMaxLook = 400;
@@ -227,6 +231,15 @@ struct Controller {
 	uint32_t localSession  = 0;
 	ClientFlags clientFlags;
 	FlagUpdateReader updateReader;
+
+	// chat: lines and pieces of voice heard, not read yet, and when each player's last lines came (host: a
+	// player may send kChatBurst in kChatMs)
+	struct Said {
+		int slot;
+		std::string data;
+	};
+	std::deque<Said> chat, voice;
+	std::deque<uint32_t> chatTimes[MP_MAX_PLAYERS];
 
 	std::deque<uint32_t> removals;
 	// items that appeared during the stage and were taken, by anyone, this session
@@ -1071,6 +1084,43 @@ std::string readLook(Reader& r)
 	return bytes ? cleanLook((const char*)bytes, n) : std::string();
 }
 
+// ------------------------------------------------------------------- chat
+
+const size_t kMaxChat    = 160;
+const size_t kMaxVoice   = 390;
+const size_t kChatBurst  = 5;
+const uint32_t kChatMs   = 8000;
+
+// `slot` may send another line now (counted when it may)
+bool chatAllowed(int slot)
+{
+	std::deque<uint32_t>& t = g.chatTimes[slot];
+	const uint32_t now      = mp_clock_ms();
+	while (!t.empty() && now - t.front() > kChatMs)
+		t.pop_front();
+	if (t.size() >= kChatBurst)
+		return false;
+	t.push_back(now);
+	return true;
+}
+
+void heard(std::deque<Controller::Said>& q, int slot, const void* data, size_t size, size_t most)
+{
+	Controller::Said s;
+	s.slot = slot;
+	s.data.assign((const char*)data, size);
+	q.push_back(s);
+	while (q.size() > most) // nobody reads them (no window)
+		q.pop_front();
+}
+
+std::vector<uint8_t> saidMessage(int slot, const void* data, size_t size)
+{
+	std::vector<uint8_t> m(1, (uint8_t)slot);
+	m.insert(m.end(), (const uint8_t*)data, (const uint8_t*)data + size);
+	return m;
+}
+
 void hostMessage(const MpEvent& ev)
 {
 	Reader r(ev.data, ev.size);
@@ -1085,6 +1135,22 @@ void hostMessage(const MpEvent& ev)
 			break; // a server mod's look stands
 		setLook(ev.slot, look);
 		send(-1, K_LOOK, lookMessage(ev.slot, look));
+		break;
+	}
+	case K_CHAT: // (a client speaks for itself only)
+		if (ev.size < 2 || ev.size - 1u > kMaxChat || ev.slot < 1 || ev.slot >= MP_MAX_PLAYERS || !chatAllowed(ev.slot))
+			break;
+		heard(g.chat, ev.slot, ev.data + 1, ev.size - 1, 64);
+		send(-1, K_CHAT, saidMessage(ev.slot, ev.data + 1, ev.size - 1));
+		break;
+	case K_VOICE: {
+		if (ev.size < 2 || ev.size - 1u > kMaxVoice || ev.slot < 1 || ev.slot >= MP_MAX_PLAYERS)
+			break;
+		heard(g.voice, ev.slot, ev.data + 1, ev.size - 1, 128);
+		const std::vector<uint8_t> m = saidMessage(ev.slot, ev.data + 1, ev.size - 1);
+		for (int i = 1; i < MP_MAX_PLAYERS; i++)
+			if (i != ev.slot && (mp_players() & (1u << i)))
+				mp_send_unreliable(i, K_VOICE, m.data(), m.size());
 		break;
 	}
 	case K_CHARACTER: {
@@ -1349,6 +1415,14 @@ void clientMessage(const MpEvent& ev)
 			setLook(slot, look);
 		break;
 	}
+	case K_CHAT:
+		if (ev.size >= 2 && ev.size - 1u <= kMaxChat && ev.data[0] < MP_MAX_PLAYERS)
+			heard(g.chat, ev.data[0], ev.data + 1, ev.size - 1, 64);
+		break;
+	case K_VOICE:
+		if (ev.size >= 2 && ev.size - 1u <= kMaxVoice && ev.data[0] < MP_MAX_PLAYERS)
+			heard(g.voice, ev.data[0], ev.data + 1, ev.size - 1, 128);
+		break;
 	case K_CHARACTER: {
 		// any player's, ours too (as the host passes ours back)
 		const int slot       = r.u8();
@@ -3276,4 +3350,56 @@ extern "C" int mpg_pose_pair(int slot, MpgPose* a, MpgPose* b, float* t)
 		*t = 1.0f;
 	const uint32_t here = mpg_session();
 	return here && b->session == here && a->session == here;
+}
+
+// ------------------------------------------------------------------- chat
+
+extern "C" int mpg_chat_send(const char* text)
+{
+	std::lock_guard<std::mutex> hold(g_lock);
+	const int slot    = g.role == MPG_ROLE_OFF ? -1 : mp_local_slot();
+	const size_t size = text ? strlen(text) : 0;
+	if (slot < 0 || slot >= MP_MAX_PLAYERS || !size || size > kMaxChat || !chatAllowed(slot))
+		return 0;
+	if (g.role == MPG_ROLE_HOST) {
+		heard(g.chat, slot, text, size, 64);
+		send(-1, K_CHAT, saidMessage(slot, text, size));
+	} else // (the host passes it back to us with the others)
+		send(0, K_CHAT, saidMessage(slot, text, size));
+	return 1;
+}
+
+static int nextSaid(std::deque<Controller::Said>& q, int* slot, void* out, int size)
+{
+	if (q.empty() || size <= 0)
+		return 0;
+	*slot       = q.front().slot;
+	const int n = (int)std::min((size_t)size, q.front().data.size());
+	memcpy(out, q.front().data.data(), (size_t)n);
+	q.pop_front();
+	return n;
+}
+
+extern "C" int mpg_next_chat(int* slot, char* out, int size)
+{
+	std::lock_guard<std::mutex> hold(g_lock);
+	const int n = nextSaid(g.chat, slot, out, size - 1);
+	out[n]      = 0;
+	return n > 0;
+}
+
+extern "C" int mpg_voice_send(const void* data, int size)
+{
+	std::lock_guard<std::mutex> hold(g_lock);
+	const int slot = g.role == MPG_ROLE_OFF ? -1 : mp_local_slot();
+	if (slot < 0 || size <= 0 || (size_t)size > kMaxVoice)
+		return 0;
+	const std::vector<uint8_t> m = saidMessage(slot, data, (size_t)size);
+	return mp_send_unreliable(g.role == MPG_ROLE_HOST ? -1 : 0, K_VOICE, m.data(), m.size()) == 0;
+}
+
+extern "C" int mpg_next_voice(int* slot, void* data, int size)
+{
+	std::lock_guard<std::mutex> hold(g_lock);
+	return nextSaid(g.voice, slot, data, size);
 }
