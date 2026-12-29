@@ -54,24 +54,30 @@ bool holds(const std::string& text, const std::string& query)
 	return false;
 }
 
-// Every mod and its settings; while searching, a mod whose name or
-// description matches with all its settings, else only the settings that
-// match (by their name or their choices) under their mod's row.
+// Every mod and its settings; while searching, only the settings that match (by
+// their name or their choices) under their mod's row. A mod that itself matches
+// keeps its row with none of them: by its name, with all its settings when none
+// of them match or its whole name is typed.
 std::vector<Row> rows()
 {
 	std::vector<Row> out;
 	for (SmsMod* m : g_mods) {
-		const bool modHit = s_search.empty() || holds(m->name, s_search) || holds(m->description, s_search);
+		const bool all = s_search.empty() || (holds(m->name, s_search) && holds(s_search, m->name));
+		const bool nameHit = all || holds(m->name, s_search);
 		std::vector<Row> opts;
-		if (m->state == SmsMod::LOADED)
-			for (ModOption& o : m->options) {
-				bool hit = modHit || holds(o.label, s_search);
-				for (size_t c = 0; !hit && c < o.choices.size(); c++)
-					hit = holds(o.choices[c], s_search);
-				if (hit)
-					opts.push_back(Row{m, &o});
-			}
-		if (!modHit && opts.empty())
+		for (int pass = 0; pass < 2 && opts.empty(); pass++) {
+			if (pass == 1 && !nameHit)
+				break;
+			if (m->state == SmsMod::LOADED)
+				for (ModOption& o : m->options) {
+					bool hit = all || pass == 1 || holds(o.label, s_search);
+					for (size_t c = 0; !hit && c < o.choices.size(); c++)
+						hit = holds(o.choices[c], s_search);
+					if (hit)
+						opts.push_back(Row{m, &o});
+				}
+		}
+		if (opts.empty() && !nameHit && !holds(m->description, s_search))
 			continue;
 		out.push_back(Row{m, nullptr});
 		out.insert(out.end(), opts.begin(), opts.end());
