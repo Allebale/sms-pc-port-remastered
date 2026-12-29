@@ -1,0 +1,13 @@
+Reason: Language packs whose fonts have two-byte characters (Korean, Hindi, Japanese): the speech balloon spaces each by its own width
+--- a/src/GC2D/Talk2D2.cpp
++++ b/src/GC2D/Talk2D2.cpp
+@@ -626,6 +626,9 @@
+ #ifdef TARGET_PC
+ 		// Port: as an unsigned byte; a signed char made á's width 0xFFE1's.
+ 		u16 code = (u8)str[0];
++		// (a two-byte character's own width, not its first byte's)
++		if (code != 0 && Talk2D2LeadByte(str[0]))
++			code = (u16)(code << 8 | (u8)str[1]);
+ #else
+ 		u16 code = str[0];
+ 		if (code >= 0x80)
