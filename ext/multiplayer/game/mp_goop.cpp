@@ -51,6 +51,7 @@ int s_layerCount;
 TPollutionManager* s_manager; // the stage's, as its layers were taken
 u32 s_colour[MPG_GOOP_TINTS]; // the session's tints: 0xRRGGBBAA, the alpha how strongly; 0 the goop's own
 bool s_tinted;                // any tint in colour
+u32 s_kind[16];               // the stage's own goop by its kind (POLLUTION_TYPE_*): 0xRRGGBBAA, 0 as drawn
 
 int planeOf(TPollutionLayer* l) { return l->getPlaneType(); }
 
@@ -208,8 +209,11 @@ void showLayer(Layer& L)
 	if (!L.rgba || !GXPC_SetGoopTint)
 		return;
 	bool any = false;
+	const int kind = L.layer->getPollutionType();
+	const u32 kindColour = kind >= 0 && kind < 16 ? s_kind[kind] : 0;
 	for (size_t i = 0, n = (size_t)L.w * L.h; i < n; i++) {
-		const u32 c = s_colour[L.tint ? L.tint[i] : 0];
+		const int t = L.tint ? L.tint[i] : 0;
+		const u32 c = t == 0 && kindColour ? kindColour : s_colour[t];
 		u8* p = L.rgba + i * 4;
 		p[0] = (u8)(c >> 24), p[1] = (u8)(c >> 16), p[2] = (u8)(c >> 8), p[3] = (u8)c;
 		any |= (c & 0xFF) != 0;
@@ -229,6 +233,8 @@ void MpGoopSessionStart()
 {
 	memset(s_colour, 0, sizeof s_colour);
 	s_tinted = false;
+	for (int k = 0; k < 16; k++) // the player's own (port_goop_kind_tint), not the session's
+		s_tinted = s_tinted || (s_kind[k] & 0xFF);
 	for (int i = 0; i < s_layerCount; i++)
 		s_layers[i].dirty = true;
 }
@@ -268,15 +274,42 @@ bool MpGoopApply(const MpgGoop& op)
 	return true;
 }
 
+namespace {
+void anyTinted()
+{
+	s_tinted = false;
+	for (int k = 0; k < MPG_GOOP_TINTS; k++)
+		if (s_colour[k] & 0xFF)
+			s_tinted = true;
+	for (int k = 0; k < 16; k++)
+		if (s_kind[k] & 0xFF)
+			s_tinted = true;
+}
+} // namespace
+
+// The stage's own goop of one kind (a layer's POLLUTION_TYPE_*: 1 burning, 4 electric, ...) drawn in a
+// colour (game->goop_kind_tint), so its kinds are told apart by more than the stage's own colours: this
+// game only, in multiplayer or not, kept over stages and sessions.
+extern "C" int port_goop_kind_tint(int kind, unsigned colour)
+{
+	if (kind < 0 || kind >= 16)
+		return 0;
+	if (s_kind[kind] == colour)
+		return 1;
+	s_kind[kind] = colour;
+	anyTinted();
+	for (int i = 0; i < s_layerCount; i++)
+		s_layers[i].dirty = true;
+	fprintf(stderr, "[server] goop: kind %d is #%08x\n", kind, (unsigned)colour);
+	return 1;
+}
+
 void MpGoopTint(int tint, unsigned colour)
 {
 	if (tint < 0 || tint >= MPG_GOOP_TINTS || s_colour[tint] == colour)
 		return;
 	s_colour[tint] = colour;
-	s_tinted       = false;
-	for (int k = 0; k < MPG_GOOP_TINTS; k++)
-		if (s_colour[k] & 0xFF)
-			s_tinted = true;
+	anyTinted();
 	for (int i = 0; i < s_layerCount; i++)
 		s_layers[i].dirty = true;
 	fprintf(stderr, "[server] goop: tint %d is #%08x\n", tint, (unsigned)colour);

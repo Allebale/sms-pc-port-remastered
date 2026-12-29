@@ -1158,6 +1158,8 @@ const char* apiLanguage(void)
 	return i ? code : "en";
 }
 
+int apiGoopKindTint(int kind, SmsColor colour) { return port_goop_kind_tint(kind, colour); }
+
 const SmsGameApi s_game = {
 	sizeof(SmsGameApi), apiState,        modg_flag_get,       modg_flag_set,         apiCoins,
 	apiLives,           apiShines,       apiBlueCoins,        apiHasShine,           modg_warp,
@@ -1166,6 +1168,7 @@ const SmsGameApi s_game = {
 	modg_object_type,   modg_object_health, apiSetHudHidden,     apiHudHidden,
 	modg_object_set_color, modg_object_set_tint, modg_particle, modg_ray, modg_splash, modg_clean_goop, modg_wall_at, apiSetViewDistance,
 	modg_out_of_walls,  modg_object_particle, modg_fludd_says, apiLanguage, modg_object_set_coat,
+	apiGoopKindTint,
 };
 
 int apiPlayerGet(SmsPlayer* out)

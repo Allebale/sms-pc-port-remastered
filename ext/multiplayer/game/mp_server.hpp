@@ -56,6 +56,7 @@ void MpGoopSessionStart();
 bool MpGoopApply(const MpgGoop& op);
 // Tint `tint` (0..MPG_GOOP_TINTS-1) drawn in `colour` (0xRRGGBBAA; 0 the goop's own).
 void MpGoopTint(int tint, unsigned colour);
+extern "C" int port_goop_kind_tint(int kind, unsigned colour); // game->goop_kind_tint
 // Each frame: the layers whose tints changed, to the renderer.
 void MpGoopFrame();
 
