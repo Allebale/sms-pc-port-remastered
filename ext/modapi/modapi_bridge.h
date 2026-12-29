@@ -174,6 +174,7 @@ int modg_actor_effect(SmsObject o, int effect);
 int modg_actor_set_still(SmsObject o, int still);
 int modg_actor_set_model_turn(SmsObject o, float x, float y, float z);
 int modg_actor_set_model_alpha(SmsObject o, float alpha);
+int modg_actor_set_cut(SmsObject o, const SmsCut* cut);
 SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw);
 int modg_actor_set_alertness(SmsObject o, float scale);
 SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at);
@@ -186,6 +187,7 @@ int port_goop_kind_tint(int kind, unsigned colour); // ext/multiplayer/game/mp_g
 int modg_out_of_walls(const SmsVec3* at, float radius, SmsVec3* out, SmsVec3* normal);
 int modg_player_burn(void);
 int modg_player_hurt(int points);
+int modg_player_play_anim(const char* name, float speed);
 int modg_player_set_ground_tilt(int on); // drawn laid along the ground (each player's)
 int modg_player_set_slide_velocity(const SmsVec3* vel); // the game's own slide motion (mSlideVel)
 int modg_fludd_says(const char* text, float seconds); // FLUDD's balloon on the HUD with a mod's text

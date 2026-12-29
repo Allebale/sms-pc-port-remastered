@@ -157,6 +157,12 @@ extern "C" int port_ext_player_ground_tilt(void* mario)
 	return 0;
 }
 
+extern "C" int port_ext_player_anim(void* mario, int id, float* rate)
+{
+	EACH(playerAnim) id = s_ext[i]->playerAnim(mario, id, rate);
+	return id;
+}
+
 extern "C" void port_ext_pad_read(void* status)
 {
 	EACH(padRead) s_ext[i]->padRead(status);
@@ -619,6 +625,8 @@ extern "C" int port_ext_draw_stage(void* director, void* graphics)
 extern "C" void GXPC_SetObjectTint(uint32_t rgba) __attribute__((weak));
 extern "C" void GXPC_SetObjectAlpha(float alpha) __attribute__((weak));
 extern "C" void GXPC_SetObjectTintCover(int cover) __attribute__((weak));
+extern "C" void GXPC_SetObjectCut(const float plane[4], const float move[12], uint32_t inside) __attribute__((weak));
+extern "C" void port_view_matrix(float out[12]); // game/port_hud.cpp
 
 namespace {
 // a fixed table (no allocation here): more tinted models than this are left untinted
@@ -629,9 +637,20 @@ struct ModelTint {
 	unsigned rgba;
 	float alpha; // drawn see-through (1 not)
 	int cover;   // the tint a coat: over its light parts too
+	int cut;     // its place in s_cuts and 1; 0 whole
 };
 ModelTint s_tints[kMaxTints];
 int s_tintCount;
+// models cut by a plane (actor->set_cut), in world space
+enum { kMaxCuts = 32 };
+struct ModelCut {
+	bool used;
+	float at[3], normal[3], half[2][12]; // half 0: the side the normal points to
+	unsigned inside;
+};
+ModelCut s_cuts[kMaxCuts];
+const ModelCut* s_cutNow; // the shape being drawn now's, and which half
+int s_cutHalf;
 } // namespace
 
 // one model's entry (made when asked to), or null
@@ -649,12 +668,13 @@ static ModelTint* tintOf(const void* model, const void* packets, unsigned bytes,
 	t.rgba       = 0;
 	t.alpha      = 1.0f;
 	t.cover      = 0;
+	t.cut        = 0;
 	return &t;
 }
 // nothing asked of it any more: gone from the table
 static void tintTidy(ModelTint* t)
 {
-	if (t && !(t->rgba & 0xFF) && t->alpha >= 1.0f)
+	if (t && !(t->rgba & 0xFF) && t->alpha >= 1.0f && !t->cut)
 		*t = s_tints[--s_tintCount];
 }
 
@@ -683,7 +703,77 @@ extern "C" void port_ext_set_model_alpha(const void* model, const void* packets,
 	tintTidy(t);
 }
 
-extern "C" void port_ext_clear_model_tints(void) { s_tintCount = 0; }
+extern "C" void port_ext_clear_model_tints(void)
+{
+	s_tintCount = 0;
+	memset(s_cuts, 0, sizeof s_cuts);
+}
+
+extern "C" void port_ext_set_model_cut(const void* model, const void* packets, unsigned bytes, const float* at,
+                                       const float* normal, const float* above, const float* below, unsigned inside)
+{
+	ModelTint* t = tintOf(model, packets, bytes, at != 0);
+	if (!t)
+		return;
+	if (!at) {
+		if (t->cut)
+			s_cuts[t->cut - 1].used = false;
+		t->cut = 0;
+		tintTidy(t);
+		return;
+	}
+	for (int i = 0; i < kMaxCuts && !t->cut; i++)
+		if (!s_cuts[i].used)
+			t->cut = i + 1;
+	if (!t->cut) { // no room: whole
+		tintTidy(t);
+		return;
+	}
+	ModelCut& c = s_cuts[t->cut - 1];
+	c.used      = true;
+	c.inside    = inside;
+	memcpy(c.at, at, sizeof c.at);
+	memcpy(c.normal, normal, sizeof c.normal);
+	memcpy(c.half[0], above, sizeof c.half[0]);
+	memcpy(c.half[1], below, sizeof c.half[1]);
+}
+
+// the half `s_cutHalf` of s_cutNow for the draws that follow: its plane and move in view space
+static void cutBegin(void)
+{
+	if (!GXPC_SetObjectCut)
+		return;
+	float v[12], plane[4], move[12], tmp[12];
+	port_view_matrix(v); // rotation and offset: world to view
+	const float side = s_cutHalf ? -1.0f : 1.0f;
+	float atView[3];
+	for (int r = 0; r < 3; r++) {
+		const float* m = v + r * 4;
+		plane[r]  = side * (m[0] * s_cutNow->normal[0] + m[1] * s_cutNow->normal[1] + m[2] * s_cutNow->normal[2]);
+		atView[r] = m[0] * s_cutNow->at[0] + m[1] * s_cutNow->at[1] + m[2] * s_cutNow->at[2] + m[3];
+	}
+	plane[3] = -(plane[0] * atView[0] + plane[1] * atView[1] + plane[2] * atView[2]);
+	// view * half * (view turned back)
+	const float* h = s_cutNow->half[s_cutHalf];
+	for (int r = 0; r < 3; r++)
+		for (int c = 0; c < 4; c++)
+			tmp[r * 4 + c] = v[r * 4] * h[c] + v[r * 4 + 1] * h[4 + c] + v[r * 4 + 2] * h[8 + c] + (c == 3 ? v[r * 4 + 3] : 0.0f);
+	for (int r = 0; r < 3; r++) {
+		for (int c = 0; c < 3; c++) // (the view's turn is a rotation: its inverse is it turned over)
+			move[r * 4 + c] = tmp[r * 4] * v[c * 4] + tmp[r * 4 + 1] * v[c * 4 + 1] + tmp[r * 4 + 2] * v[c * 4 + 2];
+		move[r * 4 + 3] = tmp[r * 4 + 3] - (move[r * 4] * v[3] + move[r * 4 + 1] * v[7] + move[r * 4 + 2] * v[11]);
+	}
+	GXPC_SetObjectCut(plane, move, s_cutNow->inside);
+}
+
+extern "C" int port_ext_shape_again(void)
+{
+	if (!s_cutNow || s_cutHalf)
+		return 0;
+	s_cutHalf = 1;
+	cutBegin();
+	return 1;
+}
 
 extern "C" int port_ext_shape_tint_begin(const void* packet)
 {
@@ -697,6 +787,11 @@ extern "C" int port_ext_shape_tint_begin(const void* packet)
 			GXPC_SetObjectTint(s_tints[i].rgba);
 			if (GXPC_SetObjectAlpha)
 				GXPC_SetObjectAlpha(s_tints[i].alpha);
+			if (s_tints[i].cut) {
+				s_cutNow  = &s_cuts[s_tints[i].cut - 1];
+				s_cutHalf = 0;
+				cutBegin();
+			}
 			return 1;
 		}
 	}
@@ -705,6 +800,9 @@ extern "C" int port_ext_shape_tint_begin(const void* packet)
 
 extern "C" void port_ext_shape_tint_end(void)
 {
+	if (s_cutNow && GXPC_SetObjectCut)
+		GXPC_SetObjectCut(0, 0, 0);
+	s_cutNow = 0;
 	if (GXPC_SetObjectTint)
 		GXPC_SetObjectTint(0);
 	if (GXPC_SetObjectTintCover)

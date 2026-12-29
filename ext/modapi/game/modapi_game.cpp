@@ -32,6 +32,7 @@
 #include <NPC/NpcBase.hpp>
 #include <Enemy/Enemy.hpp>
 #include <Player/Mario.hpp>
+#include <Player/MarioAnimeData.hpp>
 #include <M3DUtil/M3UModelMario.hpp>
 #include <Player/MarioCap.hpp>
 #include <Player/WaterGun.hpp>
@@ -423,6 +424,32 @@ int playerGroundTilt(void* m)
 {
 	const int i = PortPlayerIndex(m);
 	return m && m == (void*)PortPlayerMario(i) && s_groundTilt[i] ? 1 : 0;
+}
+
+// player->play_anim: one of Mario's own animations over what he is doing, once through
+struct OwnAnim {
+	int id; // -1 none
+	float rate;
+	bool on; // it has been drawn
+} s_ownAnim[2] = {{-1, 0, false}, {-1, 0, false}};
+int playerAnim(void* mp, int id, float* rate)
+{
+	const int i = PortPlayerIndex(mp);
+	OwnAnim& a  = s_ownAnim[i];
+	if (a.id < 0 || !mp || mp != (void*)PortPlayerMario(i))
+		return id;
+	TMario* m = (TMario*)mp;
+	// over: once through, or the game has him do something of its own he has to be seen doing (on Yoshi,
+	// swimming, hanging, knocked over, a cutscene)
+	const u32 st = m->mStatus;
+	if ((a.on && m->mAnimationId == a.id && (m->isLast1AnimeFrame() || m->isAnimeLoopOrStop())) || m->onYoshi()
+	    || (st & 0x30202000u) || m->mHealth <= 0) {
+		a.id = -1;
+		return id;
+	}
+	a.on  = true;
+	*rate = a.rate;
+	return a.id;
 }
 
 int playerAim(void* m, short* yaw, short* tilt)
@@ -1418,6 +1445,7 @@ struct Register {
 		e.objectModel         = objectModel;
 		e.playerAim           = playerAim;
 		e.playerGroundTilt    = playerGroundTilt;
+		e.playerAnim          = playerAnim;
 		e.hiddenPlayerParts   = hiddenPlayerParts;
 		port_ext_register(&s_extension);
 	}
@@ -1700,6 +1728,28 @@ extern "C" int modg_actor_set_model_alpha(SmsObject o, float alpha)
 	return 1;
 }
 
+// One actor's model cut by a plane, its halves each moved (actor->set_cut); NULL whole again
+extern "C" int modg_actor_set_cut(SmsObject o, const SmsCut* cut)
+{
+	JDrama::TNameRef* r = o ? ref(o) : 0;
+	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
+	J3DModel* model     = a && a->getMActor() ? a->getMActor()->getModel() : 0;
+	if (!model || !model->getModelData() || !model->getShapePacketArray())
+		return 0;
+	const unsigned bytes = (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket));
+	if (!cut) {
+		port_ext_set_model_cut(model, model->getShapePacketArray(), bytes, 0, 0, 0, 0, 0);
+		return 1;
+	}
+	const float l = cut->normal.x * cut->normal.x + cut->normal.y * cut->normal.y + cut->normal.z * cut->normal.z;
+	if (!(l > 1e-6f))
+		return 0;
+	const float k = 1.0f / sqrtf(l), n[3] = {cut->normal.x * k, cut->normal.y * k, cut->normal.z * k};
+	port_ext_set_model_cut(model, model->getShapePacketArray(), bytes, &cut->at.x, n, &cut->above[0][0], &cut->below[0][0],
+	                       cut->inside);
+	return 1;
+}
+
 extern "C" void modg_game_code(char* out)
 {
 	const DVDDiskID* id = DVDGetCurrentDiskID();
@@ -1924,6 +1974,30 @@ extern "C" int modg_player_set_ground_tilt(int on)
 {
 	s_groundTilt[PortPlayerNow()] = on != 0;
 	return mario() ? 1 : 0;
+}
+
+// player->play_anim: an animation by its file's name ("fence_punch"), as the game's own table has it
+extern "C" int modg_player_play_anim(const char* name, float speed)
+{
+	OwnAnim& a = s_ownAnim[PortPlayerNow()];
+	a.id       = -1;
+	a.on       = false;
+	TMario* m  = mario();
+	if (!name || !*name)
+		return m ? 1 : 0;
+	if (!m || m->onYoshi())
+		return 0;
+	for (int i = 0; i < 336; i++) {
+		const unsigned file = gMarioAnimeData[i].unk0;
+		if (file >= sizeof marioAnimeFiles / sizeof *marioAnimeFiles || strcmp(marioAnimeFiles[file].unk4, name))
+			continue;
+		a.id   = i;
+		a.rate = speed > 0.01f ? speed : 1.0f;
+		if (m->mAnimationId == i) // again: from its start
+			m->mAnimationId = -1;
+		return 1;
+	}
+	return 0;
 }
 
 // game->fludd_says: the HUD's FLUDD balloon (TGCConsole2's, as startAppearBalloon opens it for the game's

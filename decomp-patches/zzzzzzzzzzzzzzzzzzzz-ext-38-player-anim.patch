@@ -1,0 +1,11 @@
+Reason: extensions may have Mario drawn in an animation of their choosing for a while (port_ext_player_anim; the native mod API's player->play_anim); without one, nothing changes
+--- a/src/Player/MarioDraw.cpp
++++ b/src/Player/MarioDraw.cpp
+@@ -1095,6 +1095,7 @@
+ #ifdef TARGET_PC
+ 	if (PortFluddHeldNoFlip(this, anm_id))
+ 		anm_id = mVel.y >= 0.0f ? ANIM_2JMP1 : ANIM_2JMP2;
++	anm_id = port_ext_player_anim(this, anm_id, &rate);
+ #endif
+ 	// TODO: instruction-identical apart from register numbering. 88 bytes of
+ 	// locals are missing (frame 0xc8 vs 0x108 as of bb28; validated with padding), and

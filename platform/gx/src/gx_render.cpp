@@ -1637,6 +1637,11 @@ void glcForgetTexture(GLuint tex) {
         if (g_glc.tex[u] == tex) g_glc.tex[u] = ~0u;
 }
 
+// GXPC_SetObjectCut: the plane, then the move's three rows; what colour the inside is
+static float s_objectCut[16];
+static uint32_t s_objectCutIn;
+static bool s_objectCutOn;
+const float* objectCutNow() { return s_objectCutOn ? s_objectCut : nullptr; }
 // GXPC_SetObjectAlpha: the draws now see-through, 1 not
 static float s_objectAlpha = 1.0f;
 
@@ -1681,7 +1686,7 @@ static void applyGlState() {
         c.frontFace = GL_CCW;
         glFrontFace(GL_CCW);
     }
-    if (cull == 0 || s_bclass != PRIM_TRIS || s_bwidened) glcCap(GL_CULL_FACE, c.cull, false);
+    if (cull == 0 || s_bclass != PRIM_TRIS || s_bwidened || objectCutNow()) glcCap(GL_CULL_FACE, c.cull, false);
     else {
         glcCap(GL_CULL_FACE, c.cull, true);
         GLenum cf = cull == 1 ? GL_BACK : cull == 2 ? GL_FRONT : GL_FRONT_AND_BACK;
@@ -2528,6 +2533,17 @@ void flushBatch() {
         if (sp->uObjCover >= 0) glUniform1f(sp->uObjCover, objectTintCoverNow() ? 1.0f : 0.0f);
     }
 
+    // one object cut by a plane (GXPC_SetObjectCut)
+    if (sp->uCut >= 0 && objectCutNow()) {
+        glUniform4fv(sp->uCut, 4, objectCutNow());
+        // the inside is seen where the game leaves the backs of faces out (not on what has two sides)
+        const bool backs = ((g.bp[BP_GENMODE] >> 14) & 3) == 1;
+        const uint32_t t = s_objectCutIn;
+        const float c[4] = {float(t >> 24) / 255.0f, float((t >> 16) & 255) / 255.0f, float((t >> 8) & 255) / 255.0f,
+                            backs ? float(t & 255) / 255.0f : 0.0f};
+        if (sp->uCutIn >= 0) glUniform4fv(sp->uCutIn, 1, c);
+    }
+
     uploadUniforms(sp, texW, texH);
 
     uint32_t matA = g.xfReg[XFR_MATIDX_A], matB = g.xfReg[XFR_MATIDX_B];
@@ -2577,7 +2593,7 @@ void flushBatch() {
     const size_t vOff = streamed ? pc[np - 2].at : 0, iOff = streamed ? pc[np - 1].at : 0;
     const GLint streamBase = GLint(vOff / s_bstride);
     GLenum mode = s_bclass == PRIM_TRIS ? GL_TRIANGLES : s_bclass == PRIM_LINES ? GL_LINES : GL_POINTS;
-    bool earlyFallback = !shaderHasEarlyFragmentTests() && earlyZWritesRejected();
+    bool earlyFallback = !shaderHasEarlyFragmentTests() && earlyZWritesRejected() && !objectCutNow();
     // The batch's index ranges in order: (VAO, byte offset of the indices, count, base vertex).
     struct Range {
         GLuint vao;
@@ -3588,6 +3604,20 @@ void GXPC_SetObjectAlpha(float alpha) {
     if (alpha == s_objectAlpha) return;
     flushBatch();
     s_objectAlpha = alpha;
+}
+
+void GXPC_SetObjectCut(const float plane[4], const float move[12], uint32_t inside) {
+    if (!plane || !move) {
+        if (!s_objectCutOn) return;
+        flushBatch();
+        s_objectCutOn = false;
+        return;
+    }
+    flushBatch();
+    memcpy(s_objectCut, plane, 4 * sizeof(float));
+    memcpy(s_objectCut + 4, move, 12 * sizeof(float));
+    s_objectCutIn = inside;
+    s_objectCutOn = true;
 }
 
 // GXPC_SetObjectTintCover: the tint now a coat (over light parts too), 0 as ever
