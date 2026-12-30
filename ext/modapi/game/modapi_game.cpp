@@ -32,6 +32,7 @@
 #include <NPC/NpcBase.hpp>
 #include <Enemy/Enemy.hpp>
 #include <Player/Mario.hpp>
+#include <Player/MarioAnimeData.hpp>
 #include <Player/MarioCap.hpp>
 #include <Player/WaterGun.hpp>
 #include <Player/Yoshi.hpp>
@@ -422,6 +423,32 @@ int playerGroundTilt(void* m)
 {
 	const int i = PortPlayerIndex(m);
 	return m && m == (void*)PortPlayerMario(i) && s_groundTilt[i] ? 1 : 0;
+}
+
+// player->play_anim: one of Mario's own animations over what he is doing, once through
+struct OwnAnim {
+	int id; // -1 none
+	float rate;
+	bool on; // it has been drawn
+} s_ownAnim[2] = {{-1, 0, false}, {-1, 0, false}};
+int playerAnim(void* mp, int id, float* rate)
+{
+	const int i = PortPlayerIndex(mp);
+	OwnAnim& a  = s_ownAnim[i];
+	if (a.id < 0 || !mp || mp != (void*)PortPlayerMario(i))
+		return id;
+	TMario* m = (TMario*)mp;
+	// over: once through, or the game has him do something of its own he has to be seen doing (on Yoshi,
+	// swimming, hanging, knocked over, a cutscene)
+	const u32 st = m->mStatus;
+	if ((a.on && m->mAnimationId == a.id && (m->isLast1AnimeFrame() || m->isAnimeLoopOrStop())) || m->onYoshi()
+	    || (st & 0x30202000u) || m->mHealth <= 0) {
+		a.id = -1;
+		return id;
+	}
+	a.on  = true;
+	*rate = a.rate;
+	return a.id;
 }
 
 int playerAim(void* m, short* yaw, short* tilt)
@@ -1416,6 +1443,7 @@ struct Register {
 		e.objectModel         = objectModel;
 		e.playerAim           = playerAim;
 		e.playerGroundTilt    = playerGroundTilt;
+		e.playerAnim          = playerAnim;
 		e.hiddenPlayerParts   = hiddenPlayerParts;
 		port_ext_register(&s_extension);
 	}
@@ -1884,6 +1912,30 @@ extern "C" int modg_player_set_ground_tilt(int on)
 {
 	s_groundTilt[PortPlayerNow()] = on != 0;
 	return mario() ? 1 : 0;
+}
+
+// player->play_anim: an animation by its file's name ("fence_punch"), as the game's own table has it
+extern "C" int modg_player_play_anim(const char* name, float speed)
+{
+	OwnAnim& a = s_ownAnim[PortPlayerNow()];
+	a.id       = -1;
+	a.on       = false;
+	TMario* m  = mario();
+	if (!name || !*name)
+		return m ? 1 : 0;
+	if (!m || m->onYoshi())
+		return 0;
+	for (int i = 0; i < 336; i++) {
+		const unsigned file = gMarioAnimeData[i].unk0;
+		if (file >= sizeof marioAnimeFiles / sizeof *marioAnimeFiles || strcmp(marioAnimeFiles[file].unk4, name))
+			continue;
+		a.id   = i;
+		a.rate = speed > 0.01f ? speed : 1.0f;
+		if (m->mAnimationId == i) // again: from its start
+			m->mAnimationId = -1;
+		return 1;
+	}
+	return 0;
 }
 
 // game->fludd_says: the HUD's FLUDD balloon (TGCConsole2's, as startAppearBalloon opens it for the game's

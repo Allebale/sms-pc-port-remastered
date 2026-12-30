@@ -1145,6 +1145,7 @@ const SmsPlayerApi s_player = {
 	apiPlayerSetAim,               apiPlayerSetHiddenParts, modg_player_set_fall_start,
 	modg_player_burn,              modg_player_hurt,       apiPlayerSetGroundTilt,
 	modg_player_set_slide_velocity,
+	modg_player_play_anim,
 };
 
 // This frame's camera, read once a frame for the projections.

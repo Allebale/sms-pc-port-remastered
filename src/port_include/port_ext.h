@@ -280,6 +280,8 @@ typedef struct PortExtension {
 	int (*playerAim)(void* mario, short* yaw, short* tilt);
 	// Mario drawn laid along the ground under him (as in the game's slides): 1 for this Mario
 	int (*playerGroundTilt)(void* mario);
+	// The animation Mario is drawn in this tick: `id` (and its rate) as the game asked (setAnimation), or another.
+	int (*playerAnim)(void* mario, int id, float* rate);
 	// Parts of a TMario to leave out while the rest of him is drawn
 	// (PORT_PLAYER_PART_*, ORed; 0 none): a first-person camera, where the
 	// player sees his body looking down.
@@ -427,6 +429,8 @@ int port_ext_allow_save_states(const char** reason);
 int port_ext_hide_player_model(void* mario);
 int port_ext_player_aim(void* mario, short* yaw, short* tilt);
 int port_ext_player_ground_tilt(void* mario);
+// TMario::setAnimation asks which animation it is (playerAnim above): `id` unless an extension plays one of its own.
+int port_ext_player_anim(void* mario, int id, float* rate);
 // hiddenPlayerParts: his head (the head joint, and the face, hair and cap hung
 // from it); FLUDD (not drawn; it still sprays)
 #define PORT_PLAYER_PART_HEAD  1u

@@ -157,6 +157,12 @@ extern "C" int port_ext_player_ground_tilt(void* mario)
 	return 0;
 }
 
+extern "C" int port_ext_player_anim(void* mario, int id, float* rate)
+{
+	EACH(playerAnim) id = s_ext[i]->playerAnim(mario, id, rate);
+	return id;
+}
+
 extern "C" void port_ext_pad_read(void* status)
 {
 	EACH(padRead) s_ext[i]->padRead(status);
