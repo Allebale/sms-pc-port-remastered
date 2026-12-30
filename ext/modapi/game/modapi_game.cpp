@@ -32,6 +32,7 @@
 #include <NPC/NpcBase.hpp>
 #include <Enemy/Enemy.hpp>
 #include <Player/Mario.hpp>
+#include <Player/MarioAnimeData.hpp>
 #include <M3DUtil/M3UModelMario.hpp>
 #include <Player/MarioCap.hpp>
 #include <Player/WaterGun.hpp>
@@ -1697,6 +1698,78 @@ extern "C" int modg_actor_set_model_alpha(SmsObject o, float alpha)
 	port_ext_set_model_alpha(model, model->getShapePacketArray(),
 	                         (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket)), alpha);
 	return 1;
+}
+
+// One actor's model cut by a plane, its halves each moved (actor->set_cut); NULL whole again
+extern "C" int modg_actor_set_cut(SmsObject o, const SmsCut* cut)
+{
+	JDrama::TNameRef* r = o ? ref(o) : 0;
+	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
+	J3DModel* model     = a && a->getMActor() ? a->getMActor()->getModel() : 0;
+	if (!model || !model->getModelData() || !model->getShapePacketArray())
+		return 0;
+	const unsigned bytes = (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket));
+	if (!cut) {
+		port_ext_set_model_cut(model, model->getShapePacketArray(), bytes, 0, 0, 0, 0, 0);
+		return 1;
+	}
+	const float l = cut->normal.x * cut->normal.x + cut->normal.y * cut->normal.y + cut->normal.z * cut->normal.z;
+	if (!(l > 1e-6f))
+		return 0;
+	const float k = 1.0f / sqrtf(l), n[3] = {cut->normal.x * k, cut->normal.y * k, cut->normal.z * k};
+	port_ext_set_model_cut(model, model->getShapePacketArray(), bytes, &cut->at.x, n, &cut->above[0][0], &cut->below[0][0],
+	                       cut->inside);
+	return 1;
+}
+
+// One actor's model with a bite taken out of it (actor->set_bite); NULL whole again
+extern "C" int modg_actor_set_bite(SmsObject o, const SmsBite* bite)
+{
+	JDrama::TNameRef* r = o ? ref(o) : 0;
+	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
+	J3DModel* model     = a && a->getMActor() ? a->getMActor()->getModel() : 0;
+	if (!model || !model->getModelData() || !model->getShapePacketArray())
+		return 0;
+	const unsigned bytes = (unsigned)(model->getModelData()->getShapeNum() * sizeof(J3DShapePacket));
+	if (!bite) {
+		port_ext_set_model_bite(model, model->getShapePacketArray(), bytes, 0, 0, 0, 0, 0, 0, 0);
+		return 1;
+	}
+	if (!(bite->rough > 0.0f))
+		return 0;
+	float balls[16];
+	for (int i = 0; i < 4; i++) {
+		balls[i * 4]     = bite->at[i].x;
+		balls[i * 4 + 1] = bite->at[i].y;
+		balls[i * 4 + 2] = bite->at[i].z;
+		balls[i * 4 + 3] = bite->radius[i];
+	}
+	const float body[6] = {bite->body.x, bite->body.y, bite->body.z, bite->reach.x, bite->reach.y, bite->reach.z};
+	port_ext_set_model_bite(model, model->getShapePacketArray(), bytes, &bite->frame[0][0], balls, body, bite->rough,
+	                        bite->thick, bite->loose, bite->inside);
+	return 1;
+}
+
+// The box a joint's own part of an actor's model fills, in the joint's frame, and that frame as it is posed
+extern "C" int modg_actor_joint_box(SmsObject o, int joint, float frame[3][4], SmsVec3* low, SmsVec3* high)
+{
+	JDrama::TNameRef* r = o ? ref(o) : 0;
+	TLiveActor* a       = r ? dynamic_cast<TLiveActor*>(r) : 0;
+	J3DModel* model     = a && a->getMActor() ? a->getMActor()->getModel() : 0;
+	J3DModelData* data  = model ? model->getModelData() : 0;
+	if (!data || joint < 0 || joint >= (int)data->getJointNum() || !frame || !low || !high)
+		return 0;
+	J3DJoint* j = data->getJointNodePointer((u16)joint);
+	if (!j)
+		return 0;
+	MtxPtr m = model->getAnmMtx(joint);
+	for (int y = 0; y < 3; y++)
+		for (int x = 0; x < 4; x++)
+			frame[y][x] = m[y][x];
+	const Vec &lo = j->getMin(), &hi = j->getMax();
+	low->x = lo.x, low->y = lo.y, low->z = lo.z;
+	high->x = hi.x, high->y = hi.y, high->z = hi.z;
+	return lo.x < hi.x || lo.y < hi.y || lo.z < hi.z ? 1 : 0;
 }
 
 extern "C" void modg_game_code(char* out)

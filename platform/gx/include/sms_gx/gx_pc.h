@@ -386,6 +386,17 @@ void GXPC_SetObjectTint(uint32_t rgba);
 // One object drawn see-through (alpha 1: as it is), mixed over what is behind it by alpha, not writing
 // depth (the mod API's actor->set_model_alpha). Set round its draws like the tint.
 void GXPC_SetObjectAlpha(float alpha);
+// The draws that follow cut by a plane (the mod API's actor->set_cut): only what is on its front side is drawn,
+// moved by `move`, and where the inside shows (the back of faces the game leaves out) `inside` (0xRRGGBBAA).
+// Both in view space: `plane` its normal and distance, `move` three rows of four. NULL `plane`: whole again.
+void GXPC_SetObjectCut(const float plane[4], const float move[12], uint32_t inside);
+// The draws that follow with a bite taken out of them (the mod API's actor->set_bite): `balls` (four: a place and
+// a radius, 0 unused) run together, their edge ragged by about `rough`, left out, and the hole's wall drawn as torn
+// flesh in `inside` (0xRRGGBBAA), up to `thick` deep and only in `body` (the object's rough shape, an egg: its middle and its reach each way);
+// what sticks out of the body's upper half within `loose` of the hole goes with it. `space`: view space to the bite's own, three rows of four (a
+// turn and an offset). NULL `space`: whole again.
+void GXPC_SetObjectBite(const float space[12], const float balls[16], const float body[6], float rough, float thick, float loose,
+                        uint32_t inside);
 
 /* Statistics for the current frame (reset by GXCopyDisp). */
 typedef struct GXPCStats {

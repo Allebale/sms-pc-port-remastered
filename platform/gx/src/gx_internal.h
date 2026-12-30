@@ -371,6 +371,8 @@ struct ShaderProgram {
         uProj, uViewport, uAmbMat, uDstAlpha, uLineWidth;
     int uGoopRef;  // a goop layer's colours (GXPC_SetGoopTint): -1 for every other program
     int uObjTint;  // one object's colour (GXPC_SetObjectTint): -1 for every other program
+    int uCut, uCutIn; // one object cut by a plane (GXPC_SetObjectCut): -1 for every other program
+    int uBite, uBiteIn, uBiteP; // one object with a bite taken out of it (GXPC_SetObjectBite): -1 for every other program
     int uObjCover; // that colour a coat (GXPC_SetObjectTintCover)
     mutable UniformCache uc;
 };
@@ -384,6 +386,8 @@ const ShaderProgram* shaderForCurrentState(bool depthOnly = false, bool lines = 
 int goopMapNow();
 // The colour GXPC_SetObjectTint set for the draws now (0xRRGGBBAA), 0 none.
 uint32_t objectTintNow();
+const float* objectBiteNow(); // GXPC_SetObjectBite's (36 numbers: its space's three rows, four balls, the body), or null
+const float* objectCutNow(); // GXPC_SetObjectCut's plane and move (16 numbers), or null
 int objectTintCoverNow(); // that colour a coat (GXPC_SetObjectTintCover): 1, else 0
 // The texture unit a goop layer's tint map is bound on (beside u_tex's eight).
 const int kGoopUnit = 8;

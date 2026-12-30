@@ -1103,6 +1103,18 @@ int apiSetModelTurn(SmsObject actor, float x, float y, float z)
 		m->changesWorld = true;
 	return modg_actor_set_model_turn(actor, x, y, z);
 }
+int apiSetCut(SmsObject actor, const SmsCut* cut)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_cut(actor, cut);
+}
+int apiSetBite(SmsObject actor, const SmsBite* bite)
+{
+	if (SmsMod* m = current())
+		m->changesWorld = true;
+	return modg_actor_set_bite(actor, bite);
+}
 SmsObject apiActorCopy(SmsObject actor, const SmsVec3* at, float yaw)
 {
 	if (SmsMod* m = current())
@@ -1404,7 +1416,8 @@ const SmsActorApi s_actor = {sizeof(SmsActorApi), modg_actor_velocity, modg_acto
                              modg_actor_kind, modg_actor_owner, modg_actor_parts, modg_actor_water_meter,
                              modg_actor_set_water_meter, modg_actor_set_water_wait, modg_actor_knock,
                              modg_actor_set_position, modg_actor_set_yaw, modg_actor_gravity, modg_actor_effect,
-                             apiSetStill, apiSetModelTurn, apiSetModelAlpha, apiActorCopy, apiSetAlertness, apiActorAppear, apiSetAnimSpeed, apiActorColors, apiActorClassName, apiActorManagerClass};
+                             apiSetStill, apiSetModelTurn, apiSetModelAlpha, apiActorCopy, apiSetAlertness, apiActorAppear, apiSetAnimSpeed, apiActorColors, apiActorClassName, apiActorManagerClass, apiSetCut,
+                             apiSetBite, modg_actor_joint_box, modg_actor_mesh_points};
 
 const SmsModelApi s_models = {sizeof(SmsModelApi), modg_models_create, modg_models_destroy, modg_models_draw,
                               modg_models_draw_triangles, modg_models_frame, modg_models_hide_fludd,

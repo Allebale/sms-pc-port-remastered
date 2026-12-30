@@ -905,6 +905,97 @@ extern "C" int modg_parts_vertex(SmsObject o, int index, float out[3])
 	return 1;
 }
 
+// actor->mesh_points: places on an actor's model as it is posed now, joints and bends and all: the vertices its
+// display lists draw, each through the matrix it is drawn with (the joint's, or the mix of joints a skinned one has; the array is the file's own, a model the
+// game bends on the processor has its bent places elsewhere)
+extern "C" int modg_actor_mesh_points(SmsObject o, SmsVec3* out, int most)
+{
+	PosArray a;
+	J3DModel* md = partsModel(o);
+	if (!md || !out || most <= 0 || !posArray(o, a))
+		return 0;
+	J3DModelData* data = md->getModelData();
+	// how many there are first, so that the ones taken are spread over all of it
+	int total = 0;
+	for (int pass = 0, n = 0;; pass++) {
+		const int step = pass ? (total + most - 1) / most : 0;
+		int seen       = 0;
+		for (int s = 0; s < (int)data->getShapeNum(); s++) {
+			J3DShape* shape = data->getShapeNodePointer((u16)s);
+			if (!shape || !shape->getVtxDesc())
+				continue;
+			int size = 0, posAt = -1, posBytes = 0, mtxAt = -1;
+			bool known = true;
+			for (GXVtxDescList* d = shape->getVtxDesc(); d->attr != GX_VA_NULL; d++) {
+				if (d->type == GX_NONE)
+					continue;
+				if (d->type == GX_DIRECT && d->attr > GX_VA_TEX7MTXIDX)
+					known = false; // (values in the list itself: not the game's models)
+				const int bytes = d->type == GX_INDEX16 ? 2 : 1;
+				if (d->attr == GX_VA_POS)
+					posAt = size, posBytes = bytes;
+				else if (d->attr == GX_VA_PNMTXIDX)
+					mtxAt = size;
+				size += bytes;
+			}
+			if (!known || posAt < 0)
+				continue;
+			u16 slots[10] = {0};
+			for (int g = 0; g < (int)shape->getMtxGroupNum(); g++) {
+				J3DShapeMtx* sm  = shape->getShapeMtx((u16)g);
+				J3DShapeDraw* sd = shape->getShapeDraw((u16)g);
+				if (!sm || !sd || !sd->getDisplayList())
+					continue;
+				for (int k = 0; k < (int)sm->getUseMtxNum() && k < 10; k++) {
+					const u16 m = sm->getUseMtxIndex((u16)k);
+					if (m != 0xFFFF)
+						slots[k] = m;
+				}
+				const u8 *p = sd->getDisplayList(), *end = p + sd->getDisplayListSize();
+				while (p + 3 <= end) {
+					const u8 op = *p;
+					if (op < 0x80 || op > 0xBF)
+						break; // (the padding at its end)
+					const int count = p[1] << 8 | p[2];
+					p += 3;
+					for (int v = 0; v < count && p + size <= end; v++, p += size) {
+						if (!pass) {
+							total++;
+							continue;
+						}
+						if (seen++ % step || n >= most)
+							continue;
+						const u32 index = posBytes == 2 ? (u32)(p[posAt] << 8 | p[posAt + 1]) : p[posAt];
+						const int slot  = mtxAt >= 0 ? p[mtxAt] / 3 : 0;
+						if (index >= a.count || slot > 9)
+							continue;
+						float q[3];
+						const u8* at = a.base + (size_t)index * a.comps * compSize(a.type);
+						for (int c = 0; c < 3; c++)
+							q[c] = c < a.comps ? readComp(a, at + c * compSize(a.type)) : 0.0f;
+						const u16 draw = slots[slot];
+						if (draw >= data->getDrawMtxNum())
+							continue;
+						const u16 j    = data->getDrawMtxIndex(draw);
+						const bool mix = data->getDrawMtxFlag(draw) != 0;
+						if (j >= (mix ? data->getWEvlpMtxNum() : data->getJointNum()))
+							continue;
+						MtxPtr m = mix ? md->getWeightAnmMtx(j) : md->getAnmMtx(j);
+						const float w[3] = {m[0][0] * q[0] + m[0][1] * q[1] + m[0][2] * q[2] + m[0][3],
+						                    m[1][0] * q[0] + m[1][1] * q[1] + m[1][2] * q[2] + m[1][3],
+						                    m[2][0] * q[0] + m[2][1] * q[1] + m[2][2] * q[2] + m[2][3]};
+						q[0] = w[0], q[1] = w[1], q[2] = w[2];
+						out[n].x = q[0], out[n].y = q[1], out[n].z = q[2];
+						n++;
+					}
+				}
+			}
+		}
+		if (pass || !total)
+			return n;
+	}
+}
+
 extern "C" int modg_parts_set_vertex(SmsObject o, int index, const float in[3])
 {
 	PosArray a;
