@@ -389,6 +389,20 @@ int main(int argc, char** argv) {
         expectPixel("whole again, its backs left out", 380, 230, 32, 48, 64);
     }
 
+    // 1c. one object with a bite taken out of it (GXPC_SetObjectBite): the skin gone in the hole, soaked beside it,
+    // as it was away from it; a face's back out of reach of the hole left out, as the game has it
+    {
+        const float space[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0}, balls[16] = {330, 30, -1, 14}, body[6] = {330, 30, -1, 60, 60, 60};
+        GXSetCullMode(GX_CULL_BACK);
+        GXPC_SetObjectBite(space, balls, body, 2, 100, 0, 0xC00000FF);
+        colorQuad(300, 0, 400, 60, 0, 255, 0, 255);
+        GXPC_SetObjectBite(nullptr, nullptr, nullptr, 0, 0, 0, 0);
+        GXSetCullMode(GX_CULL_NONE);
+        expectPixel("bitten object, its hole", 330, 30, 32, 48, 64);
+        expectPixel("bitten object, away from it", 380, 30, 0, 255, 0);
+        colorQuad(300, 0, 400, 60, 32, 48, 64, 255);
+    }
+
     // 2. textured quad with a two-stage TEV (texture*ras, then *konst)
     {
         u8 img[8 * 8 * 4];
