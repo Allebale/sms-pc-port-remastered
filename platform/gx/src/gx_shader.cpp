@@ -414,7 +414,7 @@ void biteTaken(inout vec4 color, inout float depth) {
   float rough = u_bitep.x;
   // gone too: what sticks out of the body's upper half close by the hole (a spike, a petal), left hanging else
   vec3 out_ = (v_bite - u_bite[7].xyz) * u_bite[8].xyz;
-  if (d < 0.0 || (d < u_bitep.z && out_.y > -0.12 && dot(out_, out_) > 1.35)) discard;
+  if (d < 0.0 || (d < u_bitep.z && out_.y > -0.12 - 0.35 * max(length(out_.xz) - 1.25, 0.0) && dot(out_, out_) > 1.35)) discard;
   vec3 wet = u_bitein.rgb;
   if (gl_FrontFacing || u_bitein.a == 0.0) { // the outside: soaked round the edge
     float soak = smoothstep(1.7, 0.1, d / rough + 1.1 * (biteNoise(v_bite / rough * 1.7) - 0.5));
