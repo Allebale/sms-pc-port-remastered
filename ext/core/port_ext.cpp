@@ -649,6 +649,8 @@ extern "C" void GXPC_SetObjectTint(uint32_t rgba) __attribute__((weak));
 extern "C" void GXPC_SetObjectAlpha(float alpha) __attribute__((weak));
 extern "C" void GXPC_SetObjectTintCover(int cover) __attribute__((weak));
 extern "C" void GXPC_SetObjectCut(const float plane[4], const float move[12], uint32_t inside) __attribute__((weak));
+extern "C" void GXPC_SetObjectBite(const float space[12], const float balls[16], const float body[6], float rough, float thick,
+                                   float loose, uint32_t inside) __attribute__((weak));
 extern "C" void port_view_matrix(float out[12]); // game/port_hud.cpp
 
 namespace {
@@ -661,6 +663,7 @@ struct ModelTint {
 	float alpha; // drawn see-through (1 not)
 	int cover;   // the tint a coat: over its light parts too
 	int cut;     // its place in s_cuts and 1; 0 whole
+	int bite;    // its place in s_bites and 1; 0 none
 };
 ModelTint s_tints[kMaxTints];
 int s_tintCount;
@@ -672,6 +675,15 @@ struct ModelCut {
 	unsigned inside;
 };
 ModelCut s_cuts[kMaxCuts];
+// models with a bite taken out of them (actor->set_bite)
+struct ModelBite {
+	bool used;
+	float frame[12]; // its own space to the world
+	float balls[16], body[6], rough, thick, loose;
+	unsigned inside;
+};
+ModelBite s_bites[kMaxCuts];
+bool s_biteNow;
 const ModelCut* s_cutNow; // the shape being drawn now's, and which half
 int s_cutHalf;
 } // namespace
@@ -692,12 +704,13 @@ static ModelTint* tintOf(const void* model, const void* packets, unsigned bytes,
 	t.alpha      = 1.0f;
 	t.cover      = 0;
 	t.cut        = 0;
+	t.bite       = 0;
 	return &t;
 }
 // nothing asked of it any more: gone from the table
 static void tintTidy(ModelTint* t)
 {
-	if (t && !(t->rgba & 0xFF) && t->alpha >= 1.0f && !t->cut)
+	if (t && !(t->rgba & 0xFF) && t->alpha >= 1.0f && !t->cut && !t->bite)
 		*t = s_tints[--s_tintCount];
 }
 
@@ -730,6 +743,7 @@ extern "C" void port_ext_clear_model_tints(void)
 {
 	s_tintCount = 0;
 	memset(s_cuts, 0, sizeof s_cuts);
+	memset(s_bites, 0, sizeof s_bites);
 }
 
 extern "C" void port_ext_set_model_cut(const void* model, const void* packets, unsigned bytes, const float* at,
@@ -759,6 +773,53 @@ extern "C" void port_ext_set_model_cut(const void* model, const void* packets, u
 	memcpy(c.normal, normal, sizeof c.normal);
 	memcpy(c.half[0], above, sizeof c.half[0]);
 	memcpy(c.half[1], below, sizeof c.half[1]);
+}
+
+extern "C" void port_ext_set_model_bite(const void* model, const void* packets, unsigned bytes, const float* frame,
+                                        const float* balls, const float* body, float rough, float thick, float loose, unsigned inside)
+{
+	ModelTint* t = tintOf(model, packets, bytes, frame != 0);
+	if (!t)
+		return;
+	if (!frame) {
+		if (t->bite)
+			s_bites[t->bite - 1].used = false;
+		t->bite = 0;
+		tintTidy(t);
+		return;
+	}
+	for (int i = 0; i < kMaxCuts && !t->bite; i++)
+		if (!s_bites[i].used)
+			t->bite = i + 1;
+	if (!t->bite) { // no room: whole
+		tintTidy(t);
+		return;
+	}
+	ModelBite& b = s_bites[t->bite - 1];
+	b.used       = true;
+	b.rough = rough, b.thick = thick, b.loose = loose, b.inside = inside;
+	memcpy(b.frame, frame, sizeof b.frame);
+	memcpy(b.balls, balls, sizeof b.balls);
+	memcpy(b.body, body, sizeof b.body);
+}
+
+// the bite for the draws that follow: view space to its own (its frame and the view are turns and offsets)
+static void biteBegin(const ModelBite& b)
+{
+	if (!GXPC_SetObjectBite)
+		return;
+	float v[12], m[12], space[12];
+	port_view_matrix(v);
+	for (int r = 0; r < 3; r++) // view * frame
+		for (int c = 0; c < 4; c++)
+			m[r * 4 + c] = v[r * 4] * b.frame[c] + v[r * 4 + 1] * b.frame[4 + c] + v[r * 4 + 2] * b.frame[8 + c] + (c == 3 ? v[r * 4 + 3] : 0.0f);
+	for (int r = 0; r < 3; r++) { // turned back
+		for (int c = 0; c < 3; c++)
+			space[r * 4 + c] = m[c * 4 + r];
+		space[r * 4 + 3] = -(m[r] * m[3] + m[4 + r] * m[7] + m[8 + r] * m[11]);
+	}
+	GXPC_SetObjectBite(space, b.balls, b.body, b.rough, b.thick, b.loose, b.inside);
+	s_biteNow = true;
 }
 
 // the half `s_cutHalf` of s_cutNow for the draws that follow: its plane and move in view space
@@ -815,6 +876,8 @@ extern "C" int port_ext_shape_tint_begin(const void* packet)
 				s_cutHalf = 0;
 				cutBegin();
 			}
+			if (s_tints[i].bite)
+				biteBegin(s_bites[s_tints[i].bite - 1]);
 			return 1;
 		}
 	}
@@ -826,6 +889,9 @@ extern "C" void port_ext_shape_tint_end(void)
 	if (s_cutNow && GXPC_SetObjectCut)
 		GXPC_SetObjectCut(0, 0, 0);
 	s_cutNow = 0;
+	if (s_biteNow && GXPC_SetObjectBite)
+		GXPC_SetObjectBite(0, 0, 0, 0, 0, 0, 0);
+	s_biteNow = false;
 	if (GXPC_SetObjectTint)
 		GXPC_SetObjectTint(0);
 	if (GXPC_SetObjectTintCover)

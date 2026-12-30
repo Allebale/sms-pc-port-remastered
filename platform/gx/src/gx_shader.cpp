@@ -74,6 +74,8 @@ static const uint32_t kOrderGoop = 0x80000000u;
 static const uint32_t kOrderTint = 0x40000000u;
 // and for one cut by a plane (GXPC_SetObjectCut).
 static const uint32_t kOrderCut = 0x20000000u;
+// and for one with a bite taken out of it (GXPC_SetObjectBite).
+static const uint32_t kOrderBite = 0x10000000u;
 static int s_goopMap = -1;  // the map of the last key built, -1 none
 int goopMapNow() { return s_goopMap; }
 
@@ -123,8 +125,9 @@ static void buildKey(ShaderKey& k) {
     // tint their result. Old keys never have the bit either.
     if (objectTintNow()) k.order[0] |= kOrderTint;
     if (objectCutNow()) k.order[0] |= kOrderCut;
+    if (objectBiteNow()) k.order[0] |= kOrderBite;
     k.alphaFunc = (g.bp[BP_ALPHACOMPARE] >> 16) & 0xFF;
-    k.earlyZ = earlyZWritesRejected() && shaderHasEarlyFragmentTests() && !objectCutNow();
+    k.earlyZ = earlyZWritesRejected() && shaderHasEarlyFragmentTests() && !objectCutNow() && !objectBiteNow();
     k.fogType = (g.bp[BP_FOG3] >> 21) & 7;
 }
 
@@ -194,6 +197,8 @@ static std::string genVS(const ShaderKey& k) {
     char buf[1024];
     const bool cut = (k.order[0] & kOrderCut) != 0;
     if (cut) s += "uniform vec4 u_cut[4];\nout float v_cut;\n";
+    const bool bite = (k.order[0] & kOrderBite) != 0;
+    if (bite) s += "uniform vec4 u_bite[9];\nout vec3 v_bite;\nflat out vec2 v_bitez;\n";
     s += "void main() {\n"
          "  int pm = int(a_mtx.x & 255u);\n"
          "  vec4 p = vec4(a_pos, 1.0);\n"
@@ -206,6 +211,9 @@ static std::string genVS(const ShaderKey& k) {
         s += "  v_cut = dot(u_cut[0], vec4(vpos, 1.0));\n"
              "  vpos = vec3(dot(u_cut[1], vec4(vpos, 1.0)), dot(u_cut[2], vec4(vpos, 1.0)), dot(u_cut[3], vec4(vpos, 1.0)));\n"
              "  N = vec3(dot(u_cut[1].xyz, N), dot(u_cut[2].xyz, N), dot(u_cut[3].xyz, N));\n";
+    if (bite)  // its place in the bite's own space; and the depth of a place z ahead of the eye: x + y / z
+        s += "  v_bite = vec3(dot(u_bite[0], vec4(vpos, 1.0)), dot(u_bite[1], vec4(vpos, 1.0)), dot(u_bite[2], vec4(vpos, 1.0)));\n"
+             "  v_bitez = u_proj[1].z == 0.0 ? vec2(u_vp[1].z - u_vp[0].z * u_proj[1].x, u_vp[0].z * u_proj[1].y) / 16777215.0 : vec2(-1.0, 0.0);\n";
     s += "  vec4 clip;\n"
          "  if (u_proj[1].z == 0.0) {\n"
          "    clip = vec4(u_proj[0].x * vpos.x + u_proj[0].y * vpos.z, u_proj[0].z * vpos.y + u_proj[0].w * vpos.z,\n"
@@ -367,6 +375,87 @@ static std::string swizzle(uint32_t swap) {
     return s;
 }
 
+// One object with a bite taken out of it (GXPC_SetObjectBite). The hole is a few balls run together, its edge made
+// ragged by noise, in a space of its own that stays with the object. What of the object is in the hole is left out;
+// through it the backs of its faces are seen, and there the hole's own wall is drawn: from the back of the face the
+// ray is followed toward the eye to where the hole begins, so the wall has its true place and depth.
+static const char* kFsBite = R"(
+in vec3 v_bite;
+flat in vec2 v_bitez;
+uniform vec4 u_bite[9];
+uniform vec4 u_bitein;
+uniform vec4 u_bitep;
+float biteHash(ivec3 c) {
+  uvec3 q = uvec3(c) * uvec3(1597334673u, 3812015801u, 2798796415u);
+  uint n = (q.x ^ q.y ^ q.z) * 1597334673u;
+  n ^= n >> 15;
+  return float((n * 2246822519u) >> 8) / 16777216.0;
+}
+float biteNoise(vec3 p) {
+  vec3 f = fract(p);
+  ivec3 c = ivec3(floor(p));
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(biteHash(c), biteHash(c + ivec3(1, 0, 0)), f.x), mix(biteHash(c + ivec3(0, 1, 0)), biteHash(c + ivec3(1, 1, 0)), f.x), f.y),
+             mix(mix(biteHash(c + ivec3(0, 0, 1)), biteHash(c + ivec3(1, 0, 1)), f.x), mix(biteHash(c + ivec3(0, 1, 1)), biteHash(c + ivec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// below 0 in the hole
+float biteHole(vec3 p) {
+  float d = 1e9;
+  for (int i = 3; i < 7; i++)
+    if (u_bite[i].w > 0.0) {
+      float b = length(p - u_bite[i].xyz) - u_bite[i].w, h = clamp(0.5 + 0.5 * (d - b) / u_bitep.x, 0.0, 1.0);
+      d = d > 1e8 ? b : mix(d, b, h) - u_bitep.x * h * (1.0 - h);
+    }
+  vec3 q = p / u_bitep.x;
+  return d + u_bitep.x * (2.0 * (biteNoise(q * 0.42 + 11.0) - 0.5) + 1.3 * abs(biteNoise(q * 0.85) - 0.5) + 0.22 * (biteNoise(q * 2.3 + 5.0) - 0.5));
+}
+void biteTaken(inout vec4 color, inout float depth) {
+  float d = biteHole(v_bite);
+  float rough = u_bitep.x;
+  // gone too: what sticks out of the body's upper half close by the hole (a spike, a petal), left hanging else
+  vec3 out_ = (v_bite - u_bite[7].xyz) * u_bite[8].xyz;
+  if (d < 0.0 || (d < u_bitep.z && out_.y > -0.12 && dot(out_, out_) > 1.35)) discard;
+  vec3 wet = u_bitein.rgb;
+  if (gl_FrontFacing || u_bitein.a == 0.0) { // the outside: soaked round the edge
+    float soak = smoothstep(1.7, 0.1, d / rough + 1.1 * (biteNoise(v_bite / rough * 1.7) - 0.5));
+    color.rgb = mix(color.rgb, wet * 0.42, soak * 0.92);
+    return;
+  }
+  if (v_bitez.x < 0.0) discard;
+  vec3 eye = vec3(u_bite[0].w, u_bite[1].w, u_bite[2].w), way = eye - v_bite;
+  float most = min(length(way) * 0.98, u_bitep.y), t = 0.0;
+  way = normalize(way);
+  bool found = false;
+  for (int i = 0; i < 56 && t < most; i++) {
+    if (d < rough * 0.02) { found = true; break; }
+    t += max(d * 0.55, rough * 0.02);
+    d = biteHole(v_bite + way * t);
+  }
+  // the wall is only where the body was (its rough shape: an egg); else the back of the face itself is the wall
+  vec3 inBody = (v_bite + way * t - u_bite[7].xyz) * u_bite[8].xyz;
+  if (!found) discard; // (no hole before it: hidden, as the game has it)
+  if (dot(inBody, inBody) > 1.0) t = 0.0;
+  vec3 p = v_bite + way * t;
+  float e = rough * 0.35;
+  vec3 n = -normalize(vec3(biteHole(p + vec3(e, 0, 0)), biteHole(p + vec3(0, e, 0)), biteHole(p + vec3(0, 0, e))) - vec3(biteHole(p)) + vec3(1e-6));
+  // how open it is: dark down in it, and in its folds
+  float open = clamp(0.5 - biteHole(p + n * rough * 1.6) / (rough * 3.2), 0.0, 1.0);
+  float deep = clamp(0.45 - biteHole(p + normalize(vec3(u_bite[4].xyz) - p + vec3(1e-4)) * rough * 0.2 + n * rough * 5.0) / (rough * 7.0), 0.0, 1.0);
+  vec3 q = p / rough;
+  vec3 bent = q + 0.9 * (vec3(biteNoise(q * 0.7 + 3.0), biteNoise(q * 0.7 + 17.0), biteNoise(q * 0.7 + 29.0)) - 0.5);
+  float strand = biteNoise(vec3(bent.x * 0.9, bent.y * 3.2, bent.z * 0.9)) * 0.65 + biteNoise(bent * 5.0) * 0.35, clot = biteNoise(q * 0.55 + 31.0);
+  vec3 flesh = mix(wet * 0.34, wet * 0.95 + vec3(0.05, 0.02, 0.02), strand);
+  flesh = mix(flesh, min(wet * 1.1 + vec3(0.20, 0.13, 0.11), vec3(1.0)), 0.55 * smoothstep(0.62, 0.8, biteNoise(bent * 1.3 + 50.0))); // fat and sinew
+  flesh = mix(flesh, wet * 0.2, smoothstep(0.5, 0.72, clot));
+  vec3 up = vec3(u_bite[0].y, u_bite[1].y, u_bite[2].y), light = normalize(up * 0.8 + way * 0.6);
+  float lit = (0.50 + 0.85 * max(dot(n, light), 0.0)) * mix(0.5, 1.0, open) * mix(0.6, 1.1, deep);
+  float shine = pow(max(dot(n, normalize(light + way)), 0.0), 26.0) * open * smoothstep(0.35, 0.7, biteNoise(q * 1.6 + 70.0));
+  color = vec4(flesh * lit + vec3(0.28) * shine, 1.0);
+  float z = -dot(vec3(u_bite[0].z, u_bite[1].z, u_bite[2].z), p - eye); // ahead of the eye
+  depth = clamp(v_bitez.x + v_bitez.y / max(z, 1e-3), 0.0, 1.0);
+}
+)";
+
 static std::string genFS(const ShaderKey& k) {
     std::string s = kFsHeader;
     if (k.earlyZ) {
@@ -381,6 +470,8 @@ static std::string genFS(const ShaderKey& k) {
     const bool objTint = (k.order[0] & kOrderTint) != 0;
     const bool cut = (k.order[0] & kOrderCut) != 0;
     if (cut) s.insert(s.find("out vec4 o_color;"), "in float v_cut;\nuniform vec4 u_cutin;\n");
+    const bool bite = (k.order[0] & kOrderBite) != 0;
+    if (bite) s.insert(s.find("void main") == std::string::npos ? s.size() : s.find("void main"), kFsBite);
     if (objTint) s.insert(s.find("out vec4 o_color;"), "uniform vec4 u_objtint;\nuniform float u_objcover;\n");
     s += "void main() {\n"
          "  ivec4 cprev = u_tevreg[0], creg0 = u_tevreg[1], creg1 = u_tevreg[2], creg2 = u_tevreg[3];\n"
@@ -598,6 +689,7 @@ static std::string genFS(const ShaderKey& k) {
     if (cut)  // the inside: the backs of its faces, flat, in the colour asked for
         s += "  if (v_cut < 0.0) discard;\n"
              "  if (!gl_FrontFacing && u_cutin.a > 0.0) color = vec4(mix(color.rgb, u_cutin.rgb, u_cutin.a), 1.0);\n";
+    if (bite) s += "  float depth = gl_FragCoord.z;\n  biteTaken(color, depth);\n  gl_FragDepth = depth;\n";
     if (k.fogType) {
         // u_fog: x = A, y = B, z = C, w = 1 for orthographic. The depth is the
         // pixel's own (zw / w, screen-linear, as GX's rasterizer gives fog): a
@@ -688,6 +780,9 @@ static void setupProgram(GLuint p, ShaderProgram& sp, bool aside = false) {
     sp.uObjTint = glGetUniformLocation(p, "u_objtint");
     sp.uCut = glGetUniformLocation(p, "u_cut");
     sp.uCutIn = glGetUniformLocation(p, "u_cutin");
+    sp.uBite = glGetUniformLocation(p, "u_bite");
+    sp.uBiteIn = glGetUniformLocation(p, "u_bitein");
+    sp.uBiteP = glGetUniformLocation(p, "u_bitep");
     sp.uObjCover = glGetUniformLocation(p, "u_objcover");
     loc = glGetUniformLocation(p, "u_goop");
     if (loc >= 0) glUniform1i(loc, kGoopUnit);
@@ -1206,7 +1301,7 @@ const ShaderProgram* shaderForCurrentState(bool depthOnly, bool lines) {
     buildKey(k);
     k.depthOnly = depthOnly;
     if (depthOnly || lines)  // nothing to tint: their programs are as ever
-        for (uint32_t st = 0; st < 16; st++) k.order[st] &= ~(kOrderGoop | kOrderTint | kOrderCut);
+        for (uint32_t st = 0; st < 16; st++) k.order[st] &= ~(kOrderGoop | kOrderTint | kOrderCut | kOrderBite);
     key.indScale[0] = k.numInd ? g.bp[BP_RAS1_SS0] : 0;
     key.indScale[1] = k.numInd ? g.bp[BP_RAS1_SS0 + 1] : 0;
     if (lines) return lineProgram(key);

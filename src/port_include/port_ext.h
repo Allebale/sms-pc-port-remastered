@@ -559,6 +559,11 @@ int port_ext_shape_again(void);
 // `inside` 0xRRGGBBAA. NULL `at`: whole again.
 void port_ext_set_model_cut(const void* model, const void* packets, unsigned bytes, const float* at, const float* normal,
                             const float* above, const float* below, unsigned inside);
+// The model with a bite taken out of it (the mod API's actor->set_bite; GXPC_SetObjectBite): `frame` the bite's own
+// space to the world (three rows of four, a turn and an offset), four balls (a place and a radius, 0 unused), the
+// body's rough shape (an egg: its middle, its reach each way). NULL `frame`: whole again.
+void port_ext_set_model_bite(const void* model, const void* packets, unsigned bytes, const float* frame, const float* balls,
+                             const float* body, float rough, float thick, float loose, unsigned inside);
 // The view matrix the game's models are drawn with now (three rows of four; ext/core/game/port_hud.cpp).
 void port_view_matrix(float out[12]);
 
