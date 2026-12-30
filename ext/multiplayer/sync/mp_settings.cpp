@@ -42,7 +42,7 @@ const PortSetting kSettings[] = {
 	{"mpChat", PORT_SETTINGS_PAGE_GAMEPLAY, 61, "Chat",
 	 "What the players type. T opens the line, Enter sends it.", 0, inGame, offOnCount, offOnName, chatGet, chatSet},
 	{"mpVoice", PORT_SETTINGS_PAGE_GAMEPLAY, 62, "Voice Chat",
-	 "Uses your microphone. Push to Talk sends your voice while you hold V.", 0, inGame, voiceCount, voiceName, voiceGet,
+	 "Uses your microphone. Push to Talk sends your voice while you hold C.", 0, inGame, voiceCount, voiceName, voiceGet,
 	 voiceSet},
 	{"mpVoiceVolume", PORT_SETTINGS_PAGE_GAMEPLAY, 63, "Voice Volume",
 	 "How loud the other players' voices are. Off mutes them.", 0, inGame, volumeCount, volumeName, volumeGet, volumeSet},
