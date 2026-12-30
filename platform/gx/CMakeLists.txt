@@ -112,7 +112,8 @@ if(TARGET SDL2::SDL2)
     # The cheat menu (F9), the warp menu (F8), the quit prompt (Escape), the save state messages, auto save's
     # indicator, co-op's card and extensions' text in the window.
     target_sources(sms_gx PRIVATE src/gx_cheat_menu.cpp src/gx_warp_menu.cpp src/gx_quit_prompt.cpp
-                   src/gx_savestate_overlay.cpp src/gx_autosave_overlay.cpp src/gx_coop_overlay.cpp src/gx_ext_overlay.cpp)
+                   src/gx_savestate_overlay.cpp src/gx_autosave_overlay.cpp src/gx_coop_overlay.cpp src/gx_ext_overlay.cpp
+                   src/gx_chat.cpp)
 else()
     message(STATUS "sms_gx: SDL2 not found - no window support")
 endif()

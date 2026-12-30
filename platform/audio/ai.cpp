@@ -53,6 +53,7 @@ extern "C" int port_audio_dsp_frame_pending(void) __attribute__((weak));
 extern "C" int GXPC_GetSpeed(void) __attribute__((weak));
 extern "C" void port_dtk_mix(s16* lr, size_t frames, u32 outRate);
 extern "C" void port_clip_mix(int16_t* lr, size_t frames, uint32_t outRate); // port_clips.cpp: the port's own clips
+extern "C" void port_voice_mix(int16_t* lr, size_t frames, uint32_t outRate); // port_voice.cpp: the other players' voices
 extern "C" void port_music_mix(int16_t* lr, size_t frames, uint32_t outRate); // and a mod's music
 
 namespace {
@@ -548,6 +549,7 @@ void dma_block()
 		port_dtk_mix(g.mix.data(), frames, kRate);
 		port_music_mix(g.mix.data(), frames, kRate);
 		port_clip_mix(g.mix.data(), frames, kRate);
+		port_voice_mix(g.mix.data(), frames, kRate);
 		if (g.wav) {
 			fwrite(g.mix.data(), 4, frames, g.wav);
 			g.wavBytes += (u32)frames * 4;

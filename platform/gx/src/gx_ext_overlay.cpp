@@ -125,7 +125,7 @@ void renderPanel(int index, gx::OverlaySlot slot, int winW, int winH) {
             std::string line = body.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
             uint8_t own[4] = {colour[0], colour[1], colour[2], colour[3]};
             lineColour(line, own);
-            for (const std::string& r : lines(line, winW * (banner ? 9 : 7) / 10 / glyph)) {
+            for (const std::string& r : lines(line, winW * (banner ? 9 : index == GXPC_EXT_OVERLAY_CHAT ? 4 : 7) / 10 / glyph)) {
                 rows.push_back(r);
                 rowColours.push_back({{own[0], own[1], own[2], own[3]}});
             }
@@ -154,9 +154,9 @@ void renderPanel(int index, gx::OverlaySlot slot, int winW, int winH) {
     // from it (rows count from the top)
     const int margin = winH / 30;
     const int x = index == GXPC_EXT_OVERLAY_STATUS ? winW - p.w - margin
-                  : index == GXPC_EXT_OVERLAY_BOARD ? margin
+                  : index == GXPC_EXT_OVERLAY_BOARD || index == GXPC_EXT_OVERLAY_CHAT ? margin
                                                     : (winW - p.w) / 2;
-    const int y = banner ? winH * 36 / 100 : index == GXPC_EXT_OVERLAY_NOTICE ? winH * 17 / 100 : winH * 27 / 100;
+    const int y = index == GXPC_EXT_OVERLAY_CHAT ? std::max(0, winH - winH / 9 - p.h) : banner ? winH * 36 / 100 : index == GXPC_EXT_OVERLAY_NOTICE ? winH * 17 / 100 : winH * 27 / 100;
     gx::drawOverlayPanel(slot, changed ? p.pixels.data() : nullptr, p.w, p.h, x, y, 1, winW, winH);
 }
 
@@ -317,6 +317,7 @@ void extOverlayRender(int winW, int winH) {
     renderPanel(GXPC_EXT_OVERLAY_STATUS, OVERLAY_EXT_STATUS, winW, winH);
     renderPanel(GXPC_EXT_OVERLAY_BANNER, OVERLAY_EXT_BANNER, winW, winH);
     renderPanel(GXPC_EXT_OVERLAY_BOARD, OVERLAY_EXT_BOARD, winW, winH);
+    renderPanel(GXPC_EXT_OVERLAY_CHAT, OVERLAY_EXT_CHAT, winW, winH);
 }
 
 }  // namespace gx

@@ -509,6 +509,15 @@ void mpg_set_min_client_api(int major, int minor);
 // own for slot 0): "" and 0 when not known.
 void mpg_player_version(int slot, char* version, int size, int* api);
 
+// Chat (platform/gx/src/gx_chat.cpp). A line typed (UTF-8, at most 160 bytes), to everyone: 1 sent, 0 not (too
+// soon after the last few, or not in a game). The next line heard (this player's own too), 1, or 0 none.
+int mpg_chat_send(const char* text);
+int mpg_next_chat(int* slot, char* out, int size);
+// Voice chat: a short piece of sound (at most 390 bytes, the chat's own coding) to everyone else, once
+// (lost if the network loses it); the next one heard: its bytes, or 0.
+int mpg_voice_send(const void* data, int size);
+int mpg_next_voice(int* slot, void* data, int size);
+
 // Text for the player: the next notice ("Bob joined"), 0 when none;
 // and the list of players for the status panel.
 int mpg_take_notice(char* out, int size);

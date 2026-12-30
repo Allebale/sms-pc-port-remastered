@@ -401,6 +401,7 @@ enum OverlaySlot {
     OVERLAY_EXT_STATUS,
     OVERLAY_EXT_BANNER,
     OVERLAY_EXT_BOARD,
+    OVERLAY_EXT_CHAT,    // multiplayer's chat (gx_chat.cpp)
     OVERLAY_EXT_SCREEN,  // a colour over the window
     OVERLAY_AUTOSAVE,    // auto save's indicator (gx_autosave_overlay.cpp)
     OVERLAY_COOP,        // split-screen co-op's card (gx_coop_overlay.cpp)

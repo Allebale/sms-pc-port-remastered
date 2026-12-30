@@ -253,8 +253,8 @@ int GXPC_ReadXFB(const void* xfb, uint8_t* rgba, int* w, int* h);
 // The banner is big text in the middle of the window (a server mod's: a race's
 // countdown, its winner); a text starting "#rrggbb " is drawn in that colour,
 // and so is a line of it starting so. The board is lines at the left (a
-// server mod's standings).
-enum { GXPC_EXT_OVERLAY_NOTICE, GXPC_EXT_OVERLAY_STATUS, GXPC_EXT_OVERLAY_BANNER, GXPC_EXT_OVERLAY_BOARD,
+// server mod's standings), the chat lines at the bottom left (gx_chat.cpp).
+enum { GXPC_EXT_OVERLAY_NOTICE, GXPC_EXT_OVERLAY_STATUS, GXPC_EXT_OVERLAY_BANNER, GXPC_EXT_OVERLAY_BOARD, GXPC_EXT_OVERLAY_CHAT,
        GXPC_EXT_OVERLAY_PANELS };
 void GXPC_ExtOverlaySet(int panel, const char* text);
 // Markers on the game's picture (a server mod's): text over a point, or a
