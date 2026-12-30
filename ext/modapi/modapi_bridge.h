@@ -177,6 +177,7 @@ int modg_actor_set_model_alpha(SmsObject o, float alpha);
 int modg_actor_set_cut(SmsObject o, const SmsCut* cut);
 int modg_actor_set_bite(SmsObject o, const SmsBite* bite);
 int modg_actor_joint_box(SmsObject o, int joint, float frame[3][4], SmsVec3* low, SmsVec3* high);
+int modg_actor_mesh_points(SmsObject o, SmsVec3* out, int most);
 SmsObject modg_actor_copy(SmsObject o, const SmsVec3* at, float yaw);
 int modg_actor_set_alertness(SmsObject o, float scale);
 SmsObject modg_actor_appear(SmsObject o, const SmsVec3* at);
