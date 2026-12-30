@@ -829,7 +829,7 @@ static const struct {
 	{ "hd_cutscenes", "SMS_HD_CUTSCENES" }, // a pack folder (plays without HD textures too); 0 disables
 	{ "eclipse_sunshine_movies", "SMS_ECLIPSE_SUNSHINE_MOVIES" }, // Sunshine disc for Eclipse's movies; 0 for none
 	{ "multiplayer_chat", "SMS_MULTIPLAYER_CHAT" }, // 0: no text chat
-	{ "voice_chat", "SMS_VOICE_CHAT" }, // off, push (hold V), open
+	{ "voice_chat", "SMS_VOICE_CHAT" }, // off, push (hold C), open
 	{ "voice_volume", "SMS_VOICE_VOLUME" }, // percent, 0 to 200
 	{ "widescreen", "SMS_WIDESCREEN" },
 	{ "widescreen_hud", "SMS_WIDESCREEN_HUD" }, // centre or edges

@@ -7,7 +7,7 @@
 //
 // Voice: off unless the player turns it on (SMS_VOICE_CHAT=push or open, or the settings menu). The
 // microphone is opened only then, and only in a multiplayer game. With "push" it is sent while the
-// voice key is held (V; SMS_VOICE_KEY), with "open" whenever someone speaks. 16 kHz mono, 40 ms at a
+// voice key is held (C; SMS_VOICE_KEY), with "open" whenever someone speaks. 16 kHz mono, 40 ms at a
 // time as IMA ADPCM (330 bytes, about 8 KB a second), each piece whole in itself so a lost one is only
 // a gap. The host passes each player's on. Others are heard through the game's own output
 // (platform/audio/port_voice.cpp), whether or not this player's microphone is on; volume 0 mutes them.
@@ -72,7 +72,7 @@ SDL_Scancode chatKey() {
     return k;
 }
 SDL_Scancode voiceKey() {
-    static const SDL_Scancode k = keyNamed("SMS_VOICE_KEY", SDL_SCANCODE_V);
+    static const SDL_Scancode k = keyNamed("SMS_VOICE_KEY", SDL_SCANCODE_C);
     return k;
 }
 
