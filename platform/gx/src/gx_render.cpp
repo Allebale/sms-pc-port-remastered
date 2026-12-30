@@ -150,6 +150,8 @@ static float centredOffset(float at) {
 }
 // the game camera's aspect (TMarDirector: video width 660 * 0.91346 / 448)
 static const float kCamAspect = 660.0f * 0.91346145f / 448.0f;
+static float s_camP00 = 0, s_camP11 = 0;  // the game camera's projection this frame, 0 with none (screenCheck)
+static bool s_camNarrow = false;                 // a full-width 3D draw this frame the game had not widened
 static GLuint s_efbFbo, s_efbColor, s_efbDepth;
 // SMS_MSAA=n: the game draws into s_efbFbo, built from multisampled
 // renderbuffers; every read of the EFB (copies, peeks) first resolves it into
@@ -2365,7 +2367,8 @@ static XMap drawXMapExact() {
         float aspect = p00 != 0.0f ? fabsf(p11 / p00) : 0.0f;
         float wideAspect = kCamAspect * sqrtf(s_wide);
         if (s_split.on) wideAspect *= s_split.sx / s_split.sy;  // a split view's camera is narrower or wider
-        if (aspect < wideAspect) m.clip = 1.0f / s_stretch;  // not widened by the game
+        if (aspect < wideAspect) m.clip = 1.0f / s_stretch, s_camNarrow = true;  // not widened by the game
+        else if (!s_split.on) s_camP00 = fabsf(p00), s_camP11 = fabsf(p11);  // the game camera's (screenCheck)
         return m;
     }
     // 2D across the whole width: artwork (menus, the map, movies: colour
@@ -3497,6 +3500,71 @@ uint32_t peekZ(int x, int y) {
 }  // namespace gx
 
 static gx::PresentRect s_presentRect{0, 0, 0, 0};
+
+// Whether a wide Screen Format is a real one, told in the log once for each format and window size, two
+// seconds into a level: the picture's shape on the screen, how much the camera sees across beside 16:9
+// (a picture only stretched or cropped sees no more), and whether the parts past 16:9 are drawn.
+static void screenCheck(const Xfb& x, int winW, int winH) {
+    static int s_seen = 0, s_doneW = 0, s_doneWinW = 0, s_doneWinH = 0;
+    const float p00 = s_camP00, p11 = s_camP11;
+    const bool narrow = s_camNarrow;
+    s_camP00 = s_camP11 = 0, s_camNarrow = false;
+    if (s_efbW == EFB_W || (s_doneW == s_efbW && s_doneWinW == winW && s_doneWinH == winH)) return;
+    static int s_toldW = 0, s_none = 0, s_tries = 0;
+    if (s_toldW != s_efbW) {
+        s_toldW = s_efbW, s_seen = s_none = s_tries = 0;
+        logmsg("screen check: format %.3f to 1 set; whether it is right is told two seconds into a level", double(4.0f / 3.0f * s_wide));
+    }
+    if (p00 <= 0.0f) {  // (a frame shown again has no camera of its own)
+        if (narrow && ++s_none == 1800)
+            logmsg("screen check: NOT RIGHT so far: no camera as wide as the format in 30 seconds of 3D");
+        return;
+    }
+    s_none = 0;
+    if (++s_seen < 120) return;
+    s_seen = 0;
+    s_doneW = s_efbW, s_doneWinW = winW, s_doneWinH = winH;
+    const float want = 4.0f / 3.0f * s_wide, wide169 = 16.0f / 9.0f;
+    const gx::PresentRect r = s_presentRect;
+    const float shown = r.h > 0 ? float(r.w) / float(r.h) : 0.0f;
+    // the camera's own shape is a little wider than 4:3 (kCamAspect): beside what it is at 16:9
+    const float sees = p11 / p00 / (kCamAspect * wide169 * 0.75f);
+    const float across = 2.0f * atanf(1.0f / p00) * 57.29578f;
+    logmsg("screen check: format %.3f to 1; drawn %dx%d, shown %dx%d (%.3f to 1) in a window of %dx%d, bars of %d at the "
+           "sides and %d above and below", double(want), x.w, x.h, r.w, r.h, double(shown), winW, winH, r.x, r.y);
+    logmsg("screen check: the camera sees %.1f degrees across, %.2f times as wide as at 16:9 (%.2f is right)", double(across),
+           double(sees), double(want / wide169));
+    bool sides = true;
+    const int part = want > wide169 ? int(float(x.w) * (1.0f - wide169 / want) / 2.0f) : 0;
+    if (part > 8) {  // the columns past 16:9: rows of the picture read back, how many pixels are not black
+        GLuint fbo = 0;
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, x.tex, 0);
+        int lit[2] = {0, 0}, all = 0;
+        if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+            std::vector<uint8_t> row(size_t(part) * 4);
+            for (int i = 1; i < 16; i++, all += part)
+                for (int side = 0; side < 2; side++) {
+                    glReadPixels(side ? x.w - part : 0, x.h * i / 16, part, 1, GL_RGBA, GL_UNSIGNED_BYTE, row.data());
+                    for (int k = 0; k < part; k++)
+                        lit[side] += row[size_t(k) * 4] + row[size_t(k) * 4 + 1] + row[size_t(k) * 4 + 2] > 24;
+                }
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, g_presentFbo);
+        glDeleteFramebuffers(1, &fbo);
+        const int l = all ? lit[0] * 100 / all : 0, rr = all ? lit[1] * 100 / all : 0;
+        sides = l >= 20 && rr >= 20;  // (a dark level may have fewer)
+        logmsg("screen check: past 16:9 the left part is %d%% drawn, the right part %d%%", l, rr);
+    }
+    const bool shape = fabsf(shown / want - 1.0f) < 0.02f, view = fabsf(sees / (want / wide169) - 1.0f) < 0.03f;
+    logmsg("screen check: %s%s%s%s", shape && view && sides ? "OK, a real wide picture" : "NOT RIGHT:",
+           shape ? "" : " the picture is stretched on the screen (Aspect Ratio)", view ? "" : " the camera does not see as wide as it should",
+           sides ? "" : " the sides are black or very dark");
+    // a dark or closing scene can look wrong: up to five looks, ten seconds apart
+    if (!(shape && view && sides) && ++s_tries < 5) s_doneW = 0, s_seen = -480;
+    else s_tries = 0;
+}
 gx::PresentRect gx::lastPresentRect() { return s_presentRect; }
 
 extern "C" {
@@ -3528,6 +3596,7 @@ int GXPC_PresentXFB(const void* xfb, int winW, int winH) {
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     postPresent(x.tex, x.w, x.h, ox, oy, vw, vh);
+    screenCheck(x, winW, winH);
     glViewport(0, 0, winW, winH);
     // Framebuffer 0 stays bound through the swap: macOS presents nothing
     // (a black window) if an FBO is bound at SDL_GL_SwapWindow.
