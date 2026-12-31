@@ -1,7 +1,7 @@
-Reason: port: SMS_WIDESCREEN_HUD=edges moves the HUD's pieces to the screen edges, but the 2D particles it emits at its panes (the coin counter's sparkle, the GO! trails) were drawn at the centred 4:3 position; drawing the director's 2D emitter manager as HUD moves each with the third of the screen it is in
+Reason: port: SMS_WIDESCREEN_HUD=edges moves the HUD's pieces to the screen edges, but the 2D particles it emits at its panes (the coin counter's sparkle, the GO! trails) were drawn at the centred 4:3 position; drawing the director's 2D emitter manager as HUD moves each with the third of the screen it is in, but for the rays round the chosen word of a menu (file select, save screen), which stay with their menu in the middle
 --- a/src/System/EmitterViewObj.cpp
 +++ b/src/System/EmitterViewObj.cpp
-@@ -9,6 +9,16 @@
+@@ -9,6 +9,42 @@
  #include <Camera/Camera.hpp>
  
  #ifdef TARGET_PC
@@ -9,26 +9,56 @@ Reason: port: SMS_WIDESCREEN_HUD=edges moves the HUD's pieces to the screen edge
 +// emits at its own panes (the coin counter's digit sparkle, the GO! letters'
 +// trails) are drawn by the director's 2D emitter manager, apart from the
 +// HUD's panes. Drawn as HUD, each moves with the third of the screen it is
-+// in, as the pane it was emitted at does.
++// in, as the pane it was emitted at does. The rays round the chosen word of a
++// menu (0x1FA: the file select, the save screen, the pause menu) stay in the
++// middle 4:3 with their menu, which is no HUD.
++#include <JSystem/JParticle/JPAResourceManager.hpp>
 +extern "C" void GXPC_SetHud(int on);
 +extern JPAEmitterManager* gpEmitterManager4D2;
++
++static void portDraw2DParticles(JPAEmitterManager* manager, JPADrawInfo* info)
++{
++	JPAEmitterData* rays = manager->getResourceManager(0)
++	                           ->getEmitterResource()
++	                           ->getByUserIndex(0x1FA);
++	JPADataBlockLinkInfo* menu = rays ? rays->getLinkInfo()[0] : nullptr;
++
++	JPAGetEmitterInfoPtr()->mFovy   = info->getFovy();
++	JPAGetEmitterInfoPtr()->mAspect = info->getAspect();
++	for (int i = 0; i < 8; ++i) {
++		JSUList<JPABaseEmitter>* list = &manager->unk44[i];
++		for (JSULink<JPABaseEmitter>* link = list->getFirst();
++		     link != list->getEnd(); link  = link->getNext()) {
++			JPABaseEmitter* emitter = link->getObject();
++			if (!emitter->isDraw())
++				continue;
++			GXPC_SetHud(!menu || emitter->getEmitterDataBlockInfoPtr() != menu);
++			emitter->draw(info->getCameraMtxPtr());
++		}
++	}
++	GXPC_SetHud(0);
++}
 +#endif
 +
 +#ifdef TARGET_PC
  #include "port_framerate.h"
  
  // JPA uses whole 1/60 s simulation steps. A 120 fps animation rate is 0.5,
-@@ -79,7 +89,16 @@
+@@ -79,7 +115,20 @@
  
  	if (cue & CUE_DRAW) {
  		JPADrawInfo drawInfo(graphics->getViewMtx());
 +#ifdef TARGET_PC
-+		bool hud = unk10 == gpEmitterManager4D2;
-+		if (hud)
-+			GXPC_SetHud(1);
++		if (unk10 == gpEmitterManager4D2) {
++			// their own projection (600x448, from 16 down, as the menus they
++			// are emitted at): what the port draws before them (the pause
++			// menu's hints and tracker, the radar) leaves a 640x448 one, and
++			// the rays were left of and below the pause menu's words
++			GXSetProjection(graphics->mProjMtx.mMtx, GX_ORTHOGRAPHIC);
++			portDraw2DParticles(unk10, &drawInfo);
++		}
++		else
  		unk10->draw(&drawInfo);
-+		if (hud)
-+			GXPC_SetHud(0);
 +#else
 +		unk10->draw(&drawInfo);
 +#endif
