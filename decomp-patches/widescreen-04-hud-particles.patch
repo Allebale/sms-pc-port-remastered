@@ -44,13 +44,19 @@ Reason: port: SMS_WIDESCREEN_HUD=edges moves the HUD's pieces to the screen edge
  #include "port_framerate.h"
  
  // JPA uses whole 1/60 s simulation steps. A 120 fps animation rate is 0.5,
-@@ -79,7 +115,14 @@
+@@ -79,7 +115,20 @@
  
  	if (cue & CUE_DRAW) {
  		JPADrawInfo drawInfo(graphics->getViewMtx());
 +#ifdef TARGET_PC
-+		if (unk10 == gpEmitterManager4D2)
++		if (unk10 == gpEmitterManager4D2) {
++			// their own projection (600x448, from 16 down, as the menus they
++			// are emitted at): what the port draws before them (the pause
++			// menu's hints and tracker, the radar) leaves a 640x448 one, and
++			// the rays were left of and below the pause menu's words
++			GXSetProjection(graphics->mProjMtx.mMtx, GX_ORTHOGRAPHIC);
 +			portDraw2DParticles(unk10, &drawInfo);
++		}
 +		else
  		unk10->draw(&drawInfo);
 +#else
