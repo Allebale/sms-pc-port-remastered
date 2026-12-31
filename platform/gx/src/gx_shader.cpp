@@ -741,8 +741,35 @@ static bool programKeyValid(const ProgramKey& key) {
 }
 
 // Loads the cached programs (on the GL thread, at the first draw).
+//
+// Some drivers build a program up again from its binary as slowly as from its
+// source, one at a time: AMD's on Windows took about 0.15 s each, so 1150 cached
+// programs were three minutes of every start, while it compiles them from source
+// side by side at about 0.015 s each. So the first few are timed. When they are
+// that slow, the rest are not loaded: the warm-up compiles them from source while
+// stages load (s_cacheKeysToWarm), and they are not written to the file again
+// (s_cacheFileKeys). Only where the warm-up runs and the driver compiles in
+// parallel; SMS_GX_SHADER_CACHE_SLOW=1 or 0 takes a driver as slow or not (tests).
+static std::vector<ProgramKey> s_cacheKeysToWarm;
+static std::unordered_set<ProgramKey, ProgramKeyHash> s_cacheFileKeys;
+static bool s_slowBinaries = false;
+
+static bool parallelCompiles() {  // on the GL thread
+    GLint n = 0;
+    glGetIntegerv(GL_NUM_EXTENSIONS, &n);
+    for (GLint i = 0; i < n; i++) {
+        const char* x = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
+        if (x && (!strcmp(x, "GL_KHR_parallel_shader_compile") || !strcmp(x, "GL_ARB_parallel_shader_compile")))
+            return true;
+    }
+    return false;
+}
+
+static bool warmUpRuns();
+
 static void programCacheLoad() {
     s_cacheState = 0;
+    const auto t0 = std::chrono::steady_clock::now();
     if (!glGetProgramBinary || !glProgramBinary || !glProgramParameteri) return;
     GLint formats = 0;
     glGetIntegerv(GL_NUM_PROGRAM_BINARY_FORMATS, &formats);
@@ -761,7 +788,12 @@ static void programCacheLoad() {
         s_cachePath = base + (vk ? "/gx-programs-vk-" : "/gx-programs-") + (sizeof(void*) == 8 ? "64.bin" : "32.bin");
     }
     const uint64_t driver = driverId();
-    unsigned loaded = 0, stale = 0;
+    unsigned loaded = 0, stale = 0, toWarm = 0;
+    double binarySecs = 0;       // spent on binaries, to tell a slow driver
+    const unsigned kTimed = 12;  // binaries timed before deciding
+    const double kSlow = 0.04;   // seconds each: slower than compiling from source in parallel
+    const char* slow = getenv("SMS_GX_SHADER_CACHE_SLOW");
+    const bool mayWarm = !(slow && !strcmp(slow, "0")) && warmUpRuns() && parallelCompiles();
     bool keep = false;  // the file is this driver's: append to it
     bool corrupt = false;
     if (FILE* in = fopen(s_cachePath.c_str(), "rb")) {
@@ -792,17 +824,28 @@ static void programCacheLoad() {
                     corrupt = true;
                     break;
                 }
+                if (s_slowBinaries) {
+                    if (s_cacheFileKeys.insert(key).second) {
+                        s_cacheKeysToWarm.push_back(key);
+                        toWarm++;
+                    }
+                    continue;
+                }
                 if (s_programs.count(key) || sourceHash(genVS(key.k), genFS(key.k)) != srcHash) {
                     stale++;
                     continue;
                 }
+                s_cacheFileKeys.insert(key);
+                const auto b0 = std::chrono::steady_clock::now();
                 GLuint p = glCreateProgram();
                 bindAttributes(p);
                 glProgramBinary(p, GLenum(format), bin.data(), GLsizei(len));
                 GLint ok = 0;
                 glGetProgramiv(p, GL_LINK_STATUS, &ok);
+                binarySecs += std::chrono::duration<double>(std::chrono::steady_clock::now() - b0).count();
                 if (!ok) {
                     glDeleteProgram(p);
+                    s_cacheFileKeys.erase(key);
                     stale++;
                     continue;
                 }
@@ -810,12 +853,18 @@ static void programCacheLoad() {
                 sp.id = 0;
                 setupProgram(p, sp);
                 loaded++;
+                if (mayWarm && loaded == kTimed && (binarySecs / kTimed > kSlow || (slow && *slow))) {
+                    s_slowBinaries = true;
+                    logmsg("shader cache: this driver takes %.0f ms to load a program: the rest are compiled from "
+                           "source while stages load", binarySecs / kTimed * 1000.0);
+                }
             }
         }
         fclose(in);
     }
     if (stale > 64 && stale > loaded) keep = false;  // mostly unusable (repeated or rejected): start over
     if (corrupt) keep = false;
+    if (!keep) s_cacheFileKeys.clear();  // none of them stay in the file
     s_cacheOut = fopen(s_cachePath.c_str(), keep ? "ab" : "wb");
     if (!s_cacheOut) return;
     // Unbuffered, so that each record (programCacheStore) is one append that
@@ -830,13 +879,17 @@ static void programCacheLoad() {
         fwrite(head, sizeof head, 1, s_cacheOut);
     }
     s_cacheState = 1;
-    if (keep) logmsg("shader cache: %u programs loaded, %u skipped (%s)", loaded, stale, s_cachePath.c_str());
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (keep)
+        logmsg("shader cache: %u programs loaded in %.1f s, %u to compile from source, %u skipped (%s)", loaded, secs,
+               toWarm, stale, s_cachePath.c_str());
     else if (corrupt) logmsg("shader cache: damaged after %u programs, made anew (%s)", loaded, s_cachePath.c_str());
     else logmsg("shader cache: new (%s)", s_cachePath.c_str());
 }
 
 static void programCacheStore(const ProgramKey& key, uint64_t srcHash, GLuint p) {
     if (!s_cacheOut) return;
+    if (s_slowBinaries && !s_cacheFileKeys.insert(key).second) return;  // in the file already
     GLint len = 0;
     glGetProgramiv(p, GL_PROGRAM_BINARY_LENGTH, &len);
     if (len <= 0) return;
@@ -969,6 +1022,12 @@ static void warmDrain() {
     }
 }
 
+static bool warmUpRuns() {  // whether warmSetup will leave the warm-up on
+    const char* e = getenv("SMS_GX_SHADER_WARMUP");
+    return !(e && (!strcmp(e, "0") || !strcmp(e, "off"))) && kWarmLayout == kShaderKeyLayout &&
+           kWarmKeySize == sizeof(ProgramKey) && kWarmFormat == 2;
+}
+
 static void warmSetup() {
     s_warmState = 0;
     const char* e = getenv("SMS_GX_SHADER_WARMUP");
@@ -1011,16 +1070,17 @@ static void warmSetup() {
         }
     }
     glt::sync([] {
-        GLint n = 0;
-        glGetIntegerv(GL_NUM_EXTENSIONS, &n);
-        for (GLint i = 0; i < n; i++) {
-            const char* x = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, GLuint(i)));
-            if (x && (!strcmp(x, "GL_KHR_parallel_shader_compile") || !strcmp(x, "GL_ARB_parallel_shader_compile")))
-                s_parallel = true;
-        }
+        s_parallel = parallelCompiles();
         if (s_parallel && glMaxShaderCompilerThreadsKHR) glMaxShaderCompilerThreadsKHR(0xFFFFFFFFu);
     });
     if (getenv("SMS_GX_SHADER_WARMUP_SERIAL")) s_parallel = false;  // as on drivers without it (tests)
+    // a slow driver's cached programs (programCacheLoad), with the others
+    if (!s_cacheKeysToWarm.empty()) {
+        std::unordered_set<ProgramKey, ProgramKeyHash> have(s_warmKeys.begin(), s_warmKeys.end());
+        for (const ProgramKey& k : s_cacheKeysToWarm)
+            if (have.insert(k).second) s_warmKeys.push_back(k);
+        std::vector<ProgramKey>().swap(s_cacheKeysToWarm);
+    }
     size_t cached = 0;
     for (const ProgramKey& k : s_warmKeys) cached += s_programs.count(k);
     s_warmState = 1;
