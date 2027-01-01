@@ -2102,6 +2102,12 @@ void unloadMod(SmsMod* m)
 
 void setModOff(SmsMod* m, bool off) { s_pendingOff.push_back(std::make_pair(m, off)); }
 
+const std::string& settingsFolder()
+{
+	makeDirs(dataRoot());
+	return s_dataRoot;
+}
+
 std::string settingGet(SmsMod* m, const std::string& key, const std::string& def, bool* found)
 {
 	if (found)
