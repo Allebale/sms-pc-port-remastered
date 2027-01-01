@@ -2,7 +2,8 @@
 // whether it loaded (and why not), a switch for each, and the settings mods
 // offer (config->add_option). It is drawn with the mods' own drawing, over
 // theirs, and has the keyboard and controllers while it is open, so mods need
-// no menus or keys of their own for their settings. Typing searches: only the
+// no menus or keys of their own for their settings. Its first two rows export
+// every mod's settings to a file and import them from one. Typing searches: only the
 // mods and settings whose names hold what is typed are listed.
 #include "mod_host.h"
 
@@ -22,6 +23,7 @@ int s_sel   = 0;   // the selected row
 float s_scroll = 0;
 uint16_t s_prevButtons = 0;
 int s_stickDir = 0, s_stickHeld = 0; // the stick as a d-pad, with repeat
+std::string s_said;                   // what the export or the import did, in place of the keys' line
 std::string s_search;                 // typed on the keyboard: lists only what matches
 // menuPad comes once per displayed frame (the pads are read once a frame), so
 // the repeat counts 30 fps frames scaled to the frame rate in force: the first
@@ -34,9 +36,13 @@ enum { kRight = 79, kLeft = 80, kDown = 81, kUp = 82, kReturn = 40, kEscape = 41
        kKpEnter = 88 };
 
 struct Row {
-	SmsMod* mod;
+	SmsMod* mod;    // null: one of the menu's own rows
 	ModOption* opt; // null: the mod's own row
+	int own;        // kOwnRows
 };
+const char* const kOwnRows[] = {"Export all settings (to a file on the desktop)", "Import settings (the newest exported file)"};
+
+float rowExtra(const Row& r) { return r.mod && !r.opt ? 11.0f : 0.0f; } // a mod's own row: a second line
 
 // `text` holds `query`, letters' case aside (ASCII; other bytes as they are)
 bool holds(const std::string& text, const std::string& query)
@@ -61,6 +67,9 @@ bool holds(const std::string& text, const std::string& query)
 std::vector<Row> rows()
 {
 	std::vector<Row> out;
+	for (int i = 0; i < 2 && !g_mods.empty(); i++)
+		if (s_search.empty() || holds(kOwnRows[i], s_search))
+			out.push_back(Row{nullptr, nullptr, i});
 	for (SmsMod* m : g_mods) {
 		const bool all = s_search.empty() || (holds(m->name, s_search) && holds(s_search, m->name));
 		const bool nameHit = all || holds(m->name, s_search);
@@ -74,12 +83,12 @@ std::vector<Row> rows()
 					for (size_t c = 0; !hit && c < o.choices.size(); c++)
 						hit = holds(o.choices[c], s_search);
 					if (hit)
-						opts.push_back(Row{m, &o});
+						opts.push_back(Row{m, &o, 0});
 				}
 		}
 		if (opts.empty() && !nameHit && !holds(m->description, s_search))
 			continue;
-		out.push_back(Row{m, nullptr});
+		out.push_back(Row{m, nullptr, 0});
 		out.insert(out.end(), opts.begin(), opts.end());
 	}
 	return out;
@@ -128,6 +137,11 @@ void changed(SmsMod* m, ModOption& o)
 void act(const Row& r, int dir)
 {
 	SmsMod* m = r.mod;
+	if (!m) {
+		if (!dir) // (Enter only)
+			s_said = r.own ? importSettings() : exportSettings();
+		return;
+	}
 	if (!r.opt) {
 		// the mod's switch
 		setModOff(m, m->state == SmsMod::LOADED);
@@ -184,6 +198,7 @@ void press(int what) // 0 up, 1 down, 2 left, 3 right, 4 enter, 5 close
 	std::vector<Row> r = rows();
 	if (s_sel >= (int)r.size())
 		s_sel = 0;
+	s_said.clear();
 	switch (what) {
 	case 0: move(-1); break;
 	case 1: move(1); break;
@@ -213,6 +228,7 @@ bool menuOpen() { return s_open; }
 void menuToggle()
 {
 	s_open = !s_open;
+	s_said.clear();
 	s_search.clear();
 	s_prevButtons = 0xFFFF; // what is held as it opens does nothing
 }
@@ -306,7 +322,7 @@ void menuDraw()
 	// one line a row, and a second under a mod's own for its error or description
 	float listH = 0;
 	for (const Row& row : r)
-		listH += rowH + (!row.opt ? 11 : 0);
+		listH += rowH + rowExtra(row);
 	const float headH = 26, footH = 22, maxH = ch - 60;
 	const float h     = std::min(maxH, headH + listH + footH + 8);
 	const float y     = (ch - h) * 0.5f;
@@ -330,7 +346,7 @@ void menuDraw()
 	for (int i = 0; i < (int)r.size(); i++) {
 		if (i == s_sel)
 			selY = at;
-		at += rowH + (!r[i].opt ? 11 : 0);
+		at += rowH + rowExtra(r[i]);
 	}
 	if (selY - s_scroll > viewH - 30)
 		s_scroll = selY - viewH + 30;
@@ -341,10 +357,13 @@ void menuDraw()
 	for (int i = 0; i < (int)r.size(); i++) {
 		const Row& row = r[i];
 		SmsMod* m      = row.mod;
-		const float lh = rowH + (!row.opt ? 11 : 0);
+		const float lh = rowH + rowExtra(row);
 		if (i == s_sel)
 			d->rect(x + 2, ry, w - 4, rowH, sel);
-		if (!row.opt) {
+		if (!m) {
+			d->text(x + 10, ry + 3, 12, i == s_sel ? accent : text, 0, kOwnRows[row.own]);
+			d->text(x + w - 12, ry + 3, 12, i == s_sel ? accent : text, SMS_TEXT_RIGHT, "[ GO ]");
+		} else if (!row.opt) {
 			char head[160];
 			snprintf(head, sizeof head, "%s  %s", m->name.c_str(), m->version.c_str());
 			d->text(x + 10, ry + 3, 12, text, 0, head);
@@ -367,8 +386,8 @@ void menuDraw()
 	else if (r.empty())
 		d->text(x + 10, top + 4, 12, dim, 0, "No mod or setting matches the search.");
 	d->rect(x, y + h - footH, w, 1, SMS_RGBA(80, 80, 92, 240));
-	d->text(x + w * 0.5f, y + h - footH + 6, 10, dim, SMS_TEXT_CENTER,
-	        s_search.empty() ? "UP/DOWN choose   LEFT/RIGHT change   ENTER switch   TYPE search   ESC close"
+	d->text(x + w * 0.5f, y + h - footH + 6, 10, s_said.empty() ? dim : accent, SMS_TEXT_CENTER,
+	        !s_said.empty() ? s_said.c_str() : s_search.empty() ? "UP/DOWN choose   LEFT/RIGHT change   ENTER switch   TYPE search   ESC close"
 	                         : "UP/DOWN choose   LEFT/RIGHT change   BACKSPACE delete   ESC clear search");
 }
 

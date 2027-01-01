@@ -11,6 +11,7 @@ The SDK is the `sdk/` submodule: the API changes there first (append-only, with 
 | [`host/mod_runtime.cpp`](host/mod_runtime.cpp) | host (`sms`, C++11) | finding, ordering, loading and unloading mods; events, services, settings, keys, input capture, hot reload; the `core`, `game`, `player`, `camera`, `input`, `config`, `audio`, `native` and `world` tables |
 | [`host/mod_draw.cpp`](host/mod_draw.cpp) | host | the `draw` table: each frame's triangles (text from a mipmapped atlas of stb_easy_font's glyphs, the world through this frame's camera), HUD slots |
 | [`host/mod_menu.cpp`](host/mod_menu.cpp) | host | the Mods menu (F1) |
+| [`host/mod_export.cpp`](host/mod_export.cpp) | host | the Mods menu's "Export all settings" and "Import settings": every mod's settings in a text file on the desktop, and back |
 | [`platform/gx/src/gx_mod_layer.cpp`](../../platform/gx/src/gx_mod_layer.cpp) | sms_gx | draws the newest frame's triangles over the presented picture on the GL thread (`GXPC_ModLayerSubmit`), mod images, SDL key names |
 
 How a frame goes: the extension's `frame` hook (top of `TApplication`'s loop) calls `modh_frame`, which loads the mods the first time, applies the Mods menu's switches, polls for hot reloads, sends `SMS_EV_FRAME`, then `SMS_EV_DRAW` between `drawBegin` and `drawEnd` (with the menu drawn last), and submits the frame's drawing.

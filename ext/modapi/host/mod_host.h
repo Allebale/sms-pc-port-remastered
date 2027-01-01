@@ -1,7 +1,8 @@
 // The native mod API's host half (ext/modapi/README.md): what its files share.
 // mod_runtime.cpp finds, orders, loads and unloads the mods and keeps their
 // events, services, settings and input; mod_draw.cpp builds each frame's
-// drawing; mod_menu.cpp is the Mods menu (F1).
+// drawing; mod_menu.cpp is the Mods menu (F1); mod_export.cpp its settings
+// exported and imported.
 #ifndef MOD_HOST_H
 #define MOD_HOST_H
 
@@ -71,6 +72,13 @@ void setModOff(SmsMod* mod, bool off); // the Mods menu: unload/load and remembe
 // settings (mod_runtime.cpp)
 std::string settingGet(SmsMod* mod, const std::string& key, const std::string& def, bool* found = nullptr);
 void settingSet(SmsMod* mod, const std::string& key, const std::string& value);
+const std::string& settingsFolder(); // where mods' settings are kept (each mod's in a folder of its own)
+
+// every mod's settings in a file, and back (mod_export.cpp); each says what it did, for the Mods menu to show
+std::string exportSettings();
+std::string importSettings();
+std::string exportText(int* settings, int* mods);
+void importText(const std::string& text, int* had, int* changed, int* missing);
 
 // drawing (mod_draw.cpp)
 void drawBegin();                   // before SMS_EV_DRAW
